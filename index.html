@@ -10,1163 +10,884 @@
 <meta name="theme-color" content="#faf8f5"/>
 <title>Family Directory</title>
 <style>
-  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
-  body{font-family:-apple-system,BlinkMacSystemFont,'DM Sans','Inter',sans-serif;background:#faf8f5;color:#1a1208;}
-  input,textarea,button,select{font-family:inherit;}
-  textarea{resize:vertical;}
-  ::-webkit-scrollbar{width:4px;height:4px;}
-  ::-webkit-scrollbar-thumb{background:#e8dcc8;border-radius:4px;}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+body{font-family:-apple-system,BlinkMacSystemFont,'DM Sans','Inter',sans-serif;background:#faf8f5;color:#1a1208;}
+input,textarea,button,select{font-family:inherit;}
+textarea{resize:vertical;}
+::-webkit-scrollbar{width:4px;height:4px;}
+::-webkit-scrollbar-thumb{background:#e8dcc8;border-radius:4px;}
 </style>
 </head>
 <body>
 <div id="root"></div>
-
+<div id="toast-root"></div>
 <script>
-// ═══════════════════════════════════════════════════════════════════════════════
-// CONFIG — paste your deployed Web App URL here after deploying Apps Script
-// ═══════════════════════════════════════════════════════════════════════════════
-var GAS_URL = "https://script.google.com/macros/s/AKfycbyeiwEbV9KAwmZcNE1nJ1zEWm_i3SWhterfRGQL0GvuA-Z6fcUn1Cj-Qhe5d2AEFeFu0g/exec";
+// ─────────────────────────────────────────────────────────────────────────────
+// PASTE YOUR DEPLOYED WEB APP URL BELOW
+// ─────────────────────────────────────────────────────────────────────────────
+var GAS_URL = "https://script.google.com/macros/s/AKfycbwzH3mTxAa7wlji8NVrefFlYrGuFO3curbaDnKVS-19xlUUpnMZBBlOEi1tG9wawh6WaQ/exec";
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// API layer — doGet for reads, doPost via FormData for writes (no CORS preflight)
-// ═══════════════════════════════════════════════════════════════════════════════
-var API = {
-  // Load all data from sheet
-  getAll: function() {
-    return fetch(GAS_URL, { method: "GET" })
-      .then(function(r) {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
-      })
-      .then(function(data) {
-        if (!data.ok) throw new Error(data.error || "Server error");
-        return data;
-      });
-  },
+// ─────────────────────────────────────────────────────────────────────────────
+// API  — JSONP for GET (avoids CORS), FormData POST for writes (no preflight)
+// ─────────────────────────────────────────────────────────────────────────────
+var API = (function(){
+  function jsonpGet() {
+    return new Promise(function(resolve, reject){
+      var cbName = "_cb" + Date.now();
+      var script = document.createElement("script");
+      var timer = setTimeout(function(){
+        delete window[cbName];
+        document.head.removeChild(script);
+        reject(new Error("Request timed out"));
+      }, 15000);
+      window[cbName] = function(data){
+        clearTimeout(timer);
+        delete window[cbName];
+        document.head.removeChild(script);
+        if (data && data.ok) resolve(data);
+        else reject(new Error((data && data.error) || "Server error"));
+      };
+      script.src = GAS_URL + "?callback=" + cbName + "&_=" + Date.now();
+      script.onerror = function(){
+        clearTimeout(timer);
+        delete window[cbName];
+        try{ document.head.removeChild(script); }catch(e){}
+        reject(new Error("Script load failed"));
+      };
+      document.head.appendChild(script);
+    });
+  }
 
-  // All writes use FormData POST — simple request, zero CORS preflight
-  post: function(payload) {
+  function post(payload) {
     var fd = new FormData();
     fd.append("payload", JSON.stringify(payload));
-    return fetch(GAS_URL, { method: "POST", body: fd })
-      .then(function(r) {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
-      })
-      .then(function(data) {
+    return fetch(GAS_URL, {method:"POST", body:fd})
+      .then(function(r){ return r.text(); })
+      .then(function(text){
+        var data;
+        try{ data = JSON.parse(text); }
+        catch(e){ throw new Error("Bad JSON from server: " + text.slice(0,120)); }
         if (!data.ok) throw new Error(data.error || "Server error");
         return data;
       });
-  },
+  }
 
-  savePerson:    function(person)  { return API.post({ action: "savePerson",    person:  person  }); },
-  deletePerson:  function(id)      { return API.post({ action: "deletePerson",  id:      id      }); },
-  saveLineage:   function(lineage) { return API.post({ action: "saveLineage",   lineage: lineage }); },
-  deleteLineage: function(id)      { return API.post({ action: "deleteLineage", id:      id      }); },
-  bulkImport:    function(lineages, people) { return API.post({ action: "bulkImport", lineages: lineages, people: people }); }
+  return {
+    getAll:       function()        { return jsonpGet(); },
+    savePerson:   function(p)       { return post({action:"savePerson",   person:p}); },
+    deletePerson: function(id)      { return post({action:"deletePerson", id:id}); },
+    saveLineage:  function(l)       { return post({action:"saveLineage",  lineage:l}); },
+    deleteLineage:function(id)      { return post({action:"deleteLineage",id:id}); },
+    bulkImport:   function(ll,pp)   { return post({action:"bulkImport",   lineages:ll,people:pp}); },
+  };
+})();
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DESIGN TOKENS
+// ─────────────────────────────────────────────────────────────────────────────
+var C = {
+  bg:"#faf8f5", card:"#fff", border:"#ede8df",
+  amber:"#c8922a", amberL:"#f0e6d2", amberP:"#fdf6eb",
+  text:"#1a1208", textM:"#6b5c3e", textL:"#b8a080",
+  red:"#c0392b", green:"#27ae60",
+  sh:"0 2px 8px rgba(0,0,0,.07),0 0 0 1px rgba(0,0,0,.04)",
+  stB:"#dde8c0", stBg:"#f6faee",
 };
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Helpers
-// ═══════════════════════════════════════════════════════════════════════════════
-function uid() { return Math.random().toString(36).slice(2,10) + Math.random().toString(36).slice(2,6); }
+// ─────────────────────────────────────────────────────────────────────────────
+// HELPERS
+// ─────────────────────────────────────────────────────────────────────────────
+function uid(){ return Math.random().toString(36).slice(2,10)+Math.random().toString(36).slice(2,6); }
+function today(){
+  var d=new Date();
+  return pad(d.getDate())+"-"+pad(d.getMonth()+1)+"-"+d.getFullYear();
+}
+function pad(n){ return String(n).padStart(2,"0"); }
 
-function todayDDMMYYYY() {
-  var d = new Date();
-  return String(d.getDate()).padStart(2,"0") + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + d.getFullYear();
+function emptyPerson(lineageId){
+  return {id:uid(),name:"",fatherId:"",motherId:"",spouseId:"",childrenIds:[],
+    phone:"",address:"",extraAddress:"",city:"",email:"",
+    designation:"",company:"",workEmail:"",about:"",
+    lineageId:lineageId||"",deceased:false,stub:false,createdAt:today()};
 }
 
-function emptyPerson(lineageId) {
-  return { id:uid(), name:"", fatherId:"", motherId:"", spouseId:"", childrenIds:[],
-    phone:"", address:"", extraAddress:"", city:"", email:"",
-    designation:"", company:"", workEmail:"", about:"",
-    lineageId: lineageId||"", deceased:false, stub:false, createdAt: todayDDMMYYYY() };
-}
-
-// ── Bidirectional link sync ───────────────────────────────────────────────────
-function syncLinks(people) {
-  var map = {};
-  people.forEach(function(p) { map[p.id] = Object.assign({}, p, { childrenIds: (p.childrenIds||[]).slice() }); });
-  people.forEach(function(p) {
-    if (p.spouseId && map[p.spouseId]) map[p.spouseId].spouseId = p.id;
-    if (p.fatherId && map[p.fatherId]) {
-      var f = map[p.fatherId];
-      if (f.childrenIds.indexOf(p.id) < 0) f.childrenIds.push(p.id);
-    }
-    if (p.motherId && map[p.motherId]) {
-      var m = map[p.motherId];
-      if (m.childrenIds.indexOf(p.id) < 0) m.childrenIds.push(p.id);
-    }
-    (p.childrenIds||[]).forEach(function(cid) {
-      if (!map[cid]) return;
-      var child = map[cid];
-      if (child.motherId === p.id) return;
-      if (!child.fatherId) child.fatherId = p.id;
-      else if (child.fatherId !== p.id && !child.motherId) child.motherId = p.id;
+function syncLinks(people){
+  var m={};
+  people.forEach(function(p){ m[p.id]=Object.assign({},p,{childrenIds:(p.childrenIds||[]).slice()}); });
+  people.forEach(function(p){
+    if(p.spouseId && m[p.spouseId]) m[p.spouseId].spouseId=p.id;
+    if(p.fatherId && m[p.fatherId]){var f=m[p.fatherId];if(f.childrenIds.indexOf(p.id)<0)f.childrenIds.push(p.id);}
+    if(p.motherId && m[p.motherId]){var mo=m[p.motherId];if(mo.childrenIds.indexOf(p.id)<0)mo.childrenIds.push(p.id);}
+    (p.childrenIds||[]).forEach(function(cid){
+      if(!m[cid])return;
+      var ch=m[cid];
+      if(ch.motherId===p.id)return;
+      if(!ch.fatherId)ch.fatherId=p.id;
+      else if(ch.fatherId!==p.id&&!ch.motherId)ch.motherId=p.id;
     });
   });
-  return Object.values(map);
+  return Object.values(m);
 }
 
-function removePerson(people, id) {
-  return people.filter(function(p){ return p.id !== id; }).map(function(p) {
-    return Object.assign({}, p, {
-      spouseId:    p.spouseId    === id ? "" : p.spouseId,
-      fatherId:    p.fatherId    === id ? "" : p.fatherId,
-      motherId:    p.motherId    === id ? "" : p.motherId,
-      childrenIds: (p.childrenIds||[]).filter(function(c){ return c !== id; })
+function removePerson(people,id){
+  return people.filter(function(p){return p.id!==id;}).map(function(p){
+    return Object.assign({},p,{
+      spouseId:p.spouseId===id?"":p.spouseId,
+      fatherId:p.fatherId===id?"":p.fatherId,
+      motherId:p.motherId===id?"":p.motherId,
+      childrenIds:(p.childrenIds||[]).filter(function(c){return c!==id;})
     });
   });
 }
 
-// ── Tree builder — pure data, fresh Set each call ─────────────────────────────
-function buildTree(rootIds, people) {
-  var visited = new Set();
-  var pMap = {};
-  people.forEach(function(p){ pMap[p.id] = p; });
-
-  function makeNode(id) {
-    if (!id || visited.has(id) || !pMap[id]) return null;
-    visited.add(id);
-    var p = pMap[id];
-    var spouse = null;
-    if (p.spouseId && pMap[p.spouseId] && !visited.has(p.spouseId)) {
-      visited.add(p.spouseId);
-      spouse = pMap[p.spouseId];
-    }
-    var children = (p.childrenIds||[])
-      .filter(function(cid){ return cid && !visited.has(cid) && pMap[cid]; })
-      .map(makeNode).filter(Boolean);
-    return { person:p, spouse:spouse, children:children };
+function buildTree(rootIds,people){
+  var vis=new Set(), pm={};
+  people.forEach(function(p){pm[p.id]=p;});
+  function make(id){
+    if(!id||vis.has(id)||!pm[id])return null;
+    vis.add(id);
+    var p=pm[id],sp=null;
+    if(p.spouseId&&pm[p.spouseId]&&!vis.has(p.spouseId)){vis.add(p.spouseId);sp=pm[p.spouseId];}
+    var ch=(p.childrenIds||[]).filter(function(c){return c&&!vis.has(c)&&pm[c];}).map(make).filter(Boolean);
+    return {person:p,spouse:sp,children:ch};
   }
-  return rootIds.map(makeNode).filter(Boolean);
+  return rootIds.map(make).filter(Boolean);
 }
 
-function collectTreeIds(nodes) {
-  var ids = new Set();
-  function walk(n) {
-    if (!n) return;
-    ids.add(n.person.id);
-    if (n.spouse) ids.add(n.spouse.id);
-    n.children.forEach(walk);
-  }
-  nodes.forEach(walk);
+function collectTreeIds(nodes){
+  var ids=new Set();
+  function w(n){if(!n)return;ids.add(n.person.id);if(n.spouse)ids.add(n.spouse.id);n.children.forEach(w);}
+  nodes.forEach(w);
   return ids;
 }
 
-// ── Export helpers ────────────────────────────────────────────────────────────
-function exportJSON(lineages, people) {
-  dlBlob(JSON.stringify({lineages:lineages,people:people},null,2), "family-directory.json", "application/json");
-}
-function exportCSV(lineages, people) {
-  var header = ["Name","Lineage","Spouse","Father","Mother","Phone","City","Company","Email","Deceased","Created"];
-  var getN = function(id){ var p=people.find(function(x){return x.id===id;}); return p?p.name:""; };
-  var rows = people.map(function(p){
-    return [p.name, (lineages.find(function(l){return l.id===p.lineageId;})||{}).name||"",
-      getN(p.spouseId), getN(p.fatherId), getN(p.motherId),
-      p.phone, p.city, p.company, p.email,
-      p.deceased?"Yes":"No", p.createdAt||""
-    ].map(function(v){ return '"'+(v||"").replace(/"/g,'""')+'"'; });
-  });
-  var csv = [header.join(",")].concat(rows.map(function(r){return r.join(",");})).join("\r\n");
-  dlBlob(csv, "family-directory.csv", "text/csv");
-}
-function exportPDF(lineages, people) {
-  var getN = function(id){ var p=people.find(function(x){return x.id===id;}); return p?p.name:"—"; };
-  var html = '<html><head><style>body{font-family:Georgia,serif;color:#1a1208;margin:32px;line-height:1.5}h1{font-size:22px;border-bottom:2px solid #c8922a;padding-bottom:8px;margin-bottom:24px}h2{font-size:15px;color:#c8922a;margin:28px 0 10px;text-transform:uppercase;letter-spacing:.05em}table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:20px}th{background:#f0e6d2;text-align:left;padding:7px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.05em}td{padding:7px 10px;border-bottom:1px solid #ede8df;vertical-align:top}.dec{color:#b8a080;font-style:italic}@media print{body{margin:16px}}</style></head><body><h1>Family Directory</h1>';
-  lineages.forEach(function(l) {
-    var members = people.filter(function(p){return p.lineageId===l.id;});
-    if (!members.length) return;
-    html += '<h2>'+l.name+' Lineage</h2><table><tr><th>Name</th><th>Spouse</th><th>Father</th><th>Mother</th><th>City</th><th>Phone</th><th>Company</th><th>Created</th></tr>';
-    members.forEach(function(p) {
-      html += '<tr'+(p.deceased?' class="dec"':'')+'><td>'+p.name+(p.deceased?" †":"")+'</td><td>'+getN(p.spouseId)+'</td><td>'+getN(p.fatherId)+'</td><td>'+getN(p.motherId)+'</td><td>'+(p.city||"")+'</td><td>'+(p.phone||"")+'</td><td>'+(p.company||"")+'</td><td>'+(p.createdAt||"")+'</td></tr>';
-    });
-    html += '</table>';
-  });
-  html += '</body></html>';
-  var win = window.open("","_blank");
-  if (!win) { alert("Allow popups to export PDF"); return; }
-  win.document.write(html);
-  win.document.close();
-  win.focus();
-  setTimeout(function(){ win.print(); }, 500);
-}
-function dlBlob(content, filename, type) {
-  var blob = new Blob([content],{type:type});
-  var url  = URL.createObjectURL(blob);
-  var a    = document.createElement("a");
-  a.href=url; a.download=filename; a.click();
-  URL.revokeObjectURL(url);
+// localStorage mirror
+function mSave(ll,pp){try{localStorage.setItem("fd_l",JSON.stringify(ll));localStorage.setItem("fd_p",JSON.stringify(pp));}catch(e){}}
+function mLoad(){
+  try{
+    var l=localStorage.getItem("fd_l"),p=localStorage.getItem("fd_p");
+    return{lineages:l?JSON.parse(l):[],people:p?JSON.parse(p):[]};
+  }catch(e){return{lineages:[],people:[]};}
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// STATE
-// ═══════════════════════════════════════════════════════════════════════════════
-var STATE = {
-  lineages: [],
-  people:   [],
-  screen:   "loading",   // loading | home | lineage | quickAdd | addFamily | person | editPerson | deceased | search | addLineage
-  ctx:      {},
-  toast:    null,
-  toastTimer: null,
-  saving:   false,
-  loadError: null,
-};
+// ─────────────────────────────────────────────────────────────────────────────
+// STATE  — never call render() inside a render function; use nav() or toast()
+// ─────────────────────────────────────────────────────────────────────────────
+var S = { lineages:[], people:[], screen:"loading", ctx:{}, loadError:null };
 
-function setState(patch) {
-  Object.assign(STATE, patch);
+var _toastTimer = null;
+function toast(msg, isErr){
+  if(_toastTimer)clearTimeout(_toastTimer);
+  var tr=document.getElementById("toast-root");
+  tr.innerHTML="";
+  var t=mk("div");
+  css(t,{position:"fixed",bottom:"28px",left:"50%",transform:"translateX(-50%)",
+    background:isErr?C.red:C.text,color:"#fff",borderRadius:"10px",padding:"12px 22px",
+    fontSize:"14px",fontWeight:"500",zIndex:"9999",
+    boxShadow:"0 4px 20px rgba(0,0,0,.25)",maxWidth:"90vw",textAlign:"center",whiteSpace:"nowrap"});
+  t.textContent=msg;
+  tr.appendChild(t);
+  _toastTimer=setTimeout(function(){tr.innerHTML="";},isErr?5000:2500);
+}
+
+function nav(screen,ctx){
+  S.screen=screen; S.ctx=ctx||{};
   render();
+  window.scrollTo(0,0);
 }
 
-function showToast(msg, isError) {
-  if (STATE.toastTimer) clearTimeout(STATE.toastTimer);
-  var timer = setTimeout(function(){ setState({toast:null,toastTimer:null}); }, isError ? 4000 : 2400);
-  setState({ toast:{msg:msg,isError:!!isError}, toastTimer:timer });
+// ─────────────────────────────────────────────────────────────────────────────
+// DOM HELPERS  — mk/css/txt — simple, no magic
+// ─────────────────────────────────────────────────────────────────────────────
+function mk(tag){ return document.createElement(tag); }
+function css(el,styles){ Object.assign(el.style,styles); return el; }
+function txt(el,t){ el.textContent=t; return el; }
+function app(parent){ var args=Array.prototype.slice.call(arguments,1); args.forEach(function(c){if(c)parent.appendChild(c);}); return parent; }
+
+function div(styles){
+  var d=mk("div");
+  if(styles)css(d,styles);
+  var args=Array.prototype.slice.call(arguments,1);
+  args.forEach(function(c){if(c!=null)d.appendChild(typeof c==="string"?document.createTextNode(c):c);});
+  return d;
 }
 
-function nav(screen, ctx) {
-  setState({ screen:screen, ctx: ctx||{} });
-}
+function span(styles,t){ var s=mk("span"); if(styles)css(s,styles); if(t!==undefined)s.textContent=t; return s; }
 
-// ── Persist helpers — write to sheet and local mirror ────────────────────────
-// We keep a localStorage mirror so the app loads instantly on next open
-// and falls back gracefully if the network is slow.
-function mirrorSave(lineages, people) {
-  try {
-    localStorage.setItem("fd_l", JSON.stringify(lineages));
-    localStorage.setItem("fd_p", JSON.stringify(people));
-  } catch(e) {}
-}
-function mirrorLoad() {
-  try {
-    var l = localStorage.getItem("fd_l");
-    var p = localStorage.getItem("fd_p");
-    return { lineages: l?JSON.parse(l):[], people: p?JSON.parse(p):[] };
-  } catch(e) { return {lineages:[],people:[]}; }
-}
-
-// Save a single person to sheet (called after every edit)
-function apiSavePerson(person) {
-  return API.savePerson(person).catch(function(e){
-    showToast("Save failed: "+e.message, true);
-    throw e;
-  });
-}
-// Save a single lineage
-function apiSaveLineage(lineage) {
-  return API.saveLineage(lineage).catch(function(e){
-    showToast("Save failed: "+e.message, true);
-    throw e;
-  });
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// LOAD on startup
-// ═══════════════════════════════════════════════════════════════════════════════
-function loadFromServer() {
-  // Show cached data instantly while fetching
-  var cached = mirrorLoad();
-  if (cached.lineages.length || cached.people.length) {
-    STATE.lineages = cached.lineages;
-    STATE.people   = cached.people;
-    STATE.screen   = "home";
-  }
-  render();
-
-  API.getAll()
-    .then(function(data) {
-      STATE.lineages  = data.lineages  || [];
-      STATE.people    = data.people    || [];
-      STATE.screen    = "home";
-      STATE.loadError = null;
-      mirrorSave(STATE.lineages, STATE.people);
-      render();
-    })
-    .catch(function(e) {
-      if (STATE.screen === "loading") {
-        STATE.screen    = "home";
-        STATE.loadError = "Could not reach server. Showing cached data.";
-      }
-      render();
-      showToast("Load error: " + e.message, true);
-    });
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// DESIGN TOKENS
-// ═══════════════════════════════════════════════════════════════════════════════
-var C = {
-  bg:"#faf8f5", card:"#ffffff", border:"#ede8df",
-  amber:"#c8922a", amberLight:"#f0e6d2", amberPale:"#fdf6eb",
-  text:"#1a1208", textMid:"#6b5c3e", textLight:"#b8a080",
-  red:"#c0392b", green:"#27ae60",
-  shadow:"0 2px 8px rgba(0,0,0,0.07),0 0 0 1px rgba(0,0,0,0.04)",
-  stubBorder:"#dde8c0", stubBg:"#f6faee",
-};
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// RENDER ENGINE — pure DOM, no framework
-// ═══════════════════════════════════════════════════════════════════════════════
-function el(tag, attrs, children) {
-  var e = document.createElement(tag);
-  if (attrs) {
-    Object.keys(attrs).forEach(function(k) {
-      if (k === "style" && typeof attrs[k] === "object") {
-        Object.assign(e.style, attrs[k]);
-      } else if (k.startsWith("on")) {
-        e.addEventListener(k.slice(2).toLowerCase(), attrs[k]);
-      } else if (k === "className") {
-        e.className = attrs[k];
-      } else {
-        e.setAttribute(k, attrs[k]);
-      }
-    });
-  }
-  if (children) {
-    (Array.isArray(children)?children:[children]).forEach(function(c){
-      if (c == null || c === false) return;
-      e.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
-    });
-  }
-  return e;
-}
-
-function div(style, children) { return el("div",{style:style}, children); }
-function span(style,text){ var s=el("span",{style:style}); s.textContent=text; return s; }
-function txt(t){ return document.createTextNode(t); }
-
-function render() {
-  var root = document.getElementById("root");
-  root.innerHTML = "";
-
-  var screen = STATE.screen;
-  var node;
-
-  if (screen === "loading")    node = renderLoading();
-  else if (screen === "home")       node = renderHome();
-  else if (screen === "addLineage") node = renderAddLineage();
-  else if (screen === "lineage")    node = renderLineage();
-  else if (screen === "quickAdd")   node = renderQuickAdd();
-  else if (screen === "addFamily")  node = renderAddFamily();
-  else if (screen === "person")     node = renderPerson();
-  else if (screen === "editPerson") node = renderEditPerson();
-  else if (screen === "deceased")   node = renderDeceased();
-  else if (screen === "search")     node = renderSearch();
-  else node = renderHome();
-
-  root.appendChild(node);
-
-  // Toast
-  if (STATE.toast) {
-    var t = div({
-      position:"fixed", bottom:"28px", left:"50%", transform:"translateX(-50%)",
-      background: STATE.toast.isError ? C.red : C.text,
-      color:"#fff", borderRadius:"10px", padding:"12px 22px",
-      fontSize:"14px", fontWeight:"500", zIndex:"9999",
-      boxShadow:"0 4px 20px rgba(0,0,0,0.25)", whiteSpace:"nowrap",
-      maxWidth:"90vw", textAlign:"center"
-    }, STATE.toast.msg);
-    root.appendChild(t);
-  }
-}
-
-// ── Shell / TopBar ────────────────────────────────────────────────────────────
-function shell(children) {
-  return div({
-    minHeight:"100vh", background:C.bg,
-    fontFamily:"-apple-system,BlinkMacSystemFont,'DM Sans','Inter',sans-serif",
-    maxWidth:"520px", margin:"0 auto"
-  }, children);
-}
-
-function topBar(title, leftNode, rightNode) {
-  var bar = div({
-    background:C.card, borderBottom:"1px solid "+C.border,
-    padding:"14px 16px", display:"flex", alignItems:"center", gap:"12px",
-    position:"sticky", top:"0", zIndex:"50"
-  });
-  if (leftNode) bar.appendChild(div({flexShrink:"0"}, leftNode));
-  var t = div({flex:"1", fontSize:"16px", fontWeight:"700", color:C.text});
-  t.textContent = title;
-  bar.appendChild(t);
-  if (rightNode) bar.appendChild(div({flexShrink:"0"}, rightNode));
-  return bar;
-}
-
-function btn(label, onClick, variant, small, disabled) {
-  variant = variant||"primary";
-  var styles = {
-    borderRadius:"8px", fontFamily:"inherit", fontWeight:"600",
-    cursor: disabled?"not-allowed":"pointer", border:"none",
-    fontSize: small?"12px":"14px", padding: small?"6px 12px":"11px 20px",
-    opacity: disabled?0.45:1, transition:"opacity 0.15s"
+function btn(label,onClick,variant,small,disabled){
+  variant=variant||"primary";
+  var b=mk("button");
+  b.textContent=label;
+  var base={borderRadius:"8px",fontFamily:"inherit",fontWeight:"600",border:"none",
+    fontSize:small?"12px":"14px",padding:small?"6px 12px":"11px 20px",
+    cursor:disabled?"not-allowed":"pointer",opacity:disabled?"0.45":"1"};
+  var v={
+    primary:{background:C.amber,color:"#fff"},
+    secondary:{background:C.amberL,color:C.amber},
+    ghost:{background:"transparent",color:C.textM,border:"1.5px solid "+C.border},
+    danger:{background:"#fde8e6",color:C.red,border:"1.5px solid #f5c6c2"},
+    green:{background:"#e8f5e0",color:C.green,border:"1.5px solid #c8e0b0"},
   };
-  var variants = {
-    primary:   {background:C.amber, color:"#fff"},
-    secondary: {background:C.amberLight, color:C.amber},
-    ghost:     {background:"transparent", color:C.textMid, border:"1.5px solid "+C.border},
-    danger:    {background:"#fde8e6", color:C.red, border:"1.5px solid #f5c6c2"},
-    green:     {background:"#e8f5e0", color:C.green, border:"1.5px solid #c8e0b0"},
-  };
-  Object.assign(styles, variants[variant]||variants.primary);
-  var b = el("button", {style:styles});
-  b.textContent = label;
-  if (!disabled) b.addEventListener("click", onClick);
+  css(b,Object.assign(base,v[variant]||v.primary));
+  if(!disabled&&onClick)b.addEventListener("click",onClick);
   return b;
 }
 
-function inp(label, value, onchange, opts) {
-  opts = opts||{};
-  var wrap = div({marginBottom:"14px"});
-  if (label) {
-    var lbl = div({fontSize:"11px",color:C.textMid,fontWeight:"600",letterSpacing:"0.07em",textTransform:"uppercase",marginBottom:"5px"});
-    lbl.textContent = label;
-    wrap.appendChild(lbl);
-  }
-  var inputStyle = {width:"100%",padding:"10px 12px",borderRadius:"8px",border:"1.5px solid "+C.border,fontFamily:"inherit",fontSize:"14px",color:C.text,background:"#fff",outline:"none",boxSizing:"border-box"};
-  var input;
-  if (opts.multiline) {
-    input = el("textarea", {style:Object.assign({},inputStyle,{resize:"vertical"})});
-    input.rows = opts.rows||3;
-  } else {
-    input = el("input", {style:inputStyle});
-    input.type = opts.type||"text";
-  }
-  input.value = value||"";
-  input.placeholder = opts.placeholder||"";
-  input.addEventListener("input", function(){ onchange(input.value); });
-  wrap.appendChild(input);
+function inpEl(label,value,onchange,multiline,placeholder,rows){
+  var wrap=div({marginBottom:"14px"});
+  if(label){var l=div({fontSize:"11px",color:C.textM,fontWeight:"600",letterSpacing:"0.07em",textTransform:"uppercase",marginBottom:"5px"}); l.textContent=label; wrap.appendChild(l);}
+  var style={width:"100%",padding:"10px 12px",borderRadius:"8px",border:"1.5px solid "+C.border,fontFamily:"inherit",fontSize:"14px",color:C.text,background:"#fff",outline:"none",boxSizing:"border-box"};
+  var i;
+  if(multiline){i=mk("textarea");css(i,Object.assign({},style,{resize:"vertical"}));i.rows=rows||3;}
+  else{i=mk("input");i.type="text";css(i,style);}
+  i.value=value||"";
+  if(placeholder)i.placeholder=placeholder;
+  i.addEventListener("input",function(){onchange(i.value);});
+  wrap.appendChild(i);
   return wrap;
 }
 
-function secLbl(text) {
-  var d = div({fontSize:"11px",color:C.textMid,fontWeight:"700",letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:"12px",marginTop:"4px"});
-  d.textContent = text;
-  return d;
+function secLabel(t){
+  var d=div({fontSize:"11px",color:C.textM,fontWeight:"700",letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:"12px",marginTop:"4px"});
+  d.textContent=t; return d;
+}
+function hr(){ return div({borderTop:"1px solid "+C.border,margin:"18px 0"}); }
+
+function avatar(name,size,deceased,stub){
+  name=name||"";
+  var init=name.split(" ").map(function(w){return w[0]||"";}).join("").slice(0,2).toUpperCase()||"?";
+  var d=div({width:size+"px",height:size+"px",borderRadius:"50%",flexShrink:"0",
+    background:stub?"#e8f0d8":deceased?"#d0c8bc":"linear-gradient(135deg,#f0dfc0,#e8c898)",
+    display:"flex",alignItems:"center",justifyContent:"center",
+    fontSize:(size*0.34)+"px",fontWeight:"600",
+    color:stub?"#7a9a40":deceased?"#999":"#9a6e2a",
+    border:"2px solid "+(stub?"#c8dca0":deceased?"#c0b8ac":"#e8c898"),
+    opacity:deceased?"0.6":"1"});
+  d.textContent=init; return d;
 }
 
-function divider() { return div({borderTop:"1px solid "+C.border,margin:"18px 0"}); }
-
-function avatarEl(name, size, deceased, stub) {
-  name = name||"";
-  var initials = name.split(" ").map(function(w){return w[0]||"";}).join("").slice(0,2).toUpperCase()||"?";
-  var d = div({
-    width:size+"px", height:size+"px", borderRadius:"50%", flexShrink:"0",
-    background: stub?"#e8f0d8": deceased?"#d0c8bc":"linear-gradient(135deg,#f0dfc0,#e8c898)",
-    display:"flex", alignItems:"center", justifyContent:"center",
-    fontSize:(size*0.34)+"px", fontWeight:"600",
-    color: stub?"#7a9a40": deceased?"#999":"#9a6e2a",
-    border:"2px solid "+(stub?"#c8dca0": deceased?"#c0b8ac":"#e8c898"),
-    opacity: deceased?0.6:1
-  });
-  d.textContent = initials;
-  return d;
+function shell(){
+  return div({minHeight:"100vh",background:C.bg,
+    fontFamily:"-apple-system,BlinkMacSystemFont,'DM Sans','Inter',sans-serif",
+    maxWidth:"520px",margin:"0 auto"});
 }
 
-function personPickerEl(label, value, onChange, excludeIds) {
-  excludeIds = excludeIds||[];
-  var wrap = div({marginBottom:"14px"});
-  if (label) {
-    var lbl = div({fontSize:"11px",color:C.textMid,fontWeight:"600",letterSpacing:"0.07em",textTransform:"uppercase",marginBottom:"5px"});
-    lbl.textContent = label;
-    wrap.appendChild(lbl);
-  }
+function topBar(title,leftNode,rightNode){
+  var bar=div({background:C.card,borderBottom:"1px solid "+C.border,
+    padding:"14px 16px",display:"flex",alignItems:"center",gap:"12px",
+    position:"sticky",top:"0",zIndex:"50"});
+  if(leftNode)bar.appendChild(div({flexShrink:"0"},leftNode));
+  var t=div({flex:"1",fontSize:"16px",fontWeight:"700",color:C.text}); t.textContent=title;
+  bar.appendChild(t);
+  if(rightNode)bar.appendChild(div({flexShrink:"0"},rightNode));
+  return bar;
+}
 
-  var people = STATE.people;
-  var selected = value ? people.find(function(p){return p.id===value;}) : null;
-
-  if (selected) {
-    var row = div({display:"flex",alignItems:"center",gap:"10px",padding:"8px 12px",background:C.amberPale,borderRadius:"8px",border:"1.5px solid "+C.amberLight});
-    row.appendChild(avatarEl(selected.name,28,selected.deceased,selected.stub));
-    var nm = span({fontSize:"14px",color:C.text,flex:"1"}, selected.name);
+function picker(label,value,onChange,excludeIds){
+  excludeIds=excludeIds||[];
+  var wrap=div({marginBottom:"14px"});
+  if(label){var l=div({fontSize:"11px",color:C.textM,fontWeight:"600",letterSpacing:"0.07em",textTransform:"uppercase",marginBottom:"5px"});l.textContent=label;wrap.appendChild(l);}
+  var sel=S.people.find(function(p){return p.id===value;});
+  if(sel){
+    var row=div({display:"flex",alignItems:"center",gap:"10px",padding:"8px 12px",background:C.amberP,borderRadius:"8px",border:"1.5px solid "+C.amberL});
+    row.appendChild(avatar(sel.name,28,sel.deceased,sel.stub));
+    var nm=span({fontSize:"14px",color:C.text,flex:"1"},sel.name);
     row.appendChild(nm);
-    var xb = el("button",{style:{background:"none",border:"none",cursor:"pointer",color:C.textLight,fontSize:"20px",lineHeight:"1"}});
-    xb.textContent = "×";
-    xb.addEventListener("click",function(){ onChange(""); });
-    row.appendChild(xb);
-    wrap.appendChild(row);
-    return wrap;
+    var xb=mk("button"); css(xb,{background:"none",border:"none",cursor:"pointer",color:C.textL,fontSize:"20px",lineHeight:"1"});
+    xb.textContent="×"; xb.addEventListener("click",function(e){e.stopPropagation();onChange("");});
+    row.appendChild(xb); wrap.appendChild(row); return wrap;
   }
-
-  var inputWrap = div({position:"relative"});
-  var input = el("input",{style:{width:"100%",padding:"10px 12px",borderRadius:"8px",border:"1.5px solid "+C.border,fontFamily:"inherit",fontSize:"14px",color:C.text,background:"#fff",outline:"none",boxSizing:"border-box"}});
-  input.placeholder = "Search by name…";
-  inputWrap.appendChild(input);
-
-  var dropdown = null;
-
-  function showDropdown(q) {
-    if (dropdown) { dropdown.remove(); dropdown=null; }
-    var filtered = people.filter(function(p){
-      return excludeIds.indexOf(p.id)<0 && p.name && p.name.toLowerCase().indexOf(q.toLowerCase())>=0;
-    }).slice(0,8);
-    if (!filtered.length) return;
-    dropdown = div({position:"absolute",top:"100%",left:"0",right:"0",background:"#fff",borderRadius:"10px",boxShadow:C.shadow,border:"1px solid "+C.border,zIndex:"200",marginTop:"4px",maxHeight:"220px",overflowY:"auto"});
-    filtered.forEach(function(p) {
-      var row = div({padding:"10px 14px",display:"flex",alignItems:"center",gap:"10px",cursor:"pointer",borderBottom:"1px solid "+C.border});
-      row.appendChild(avatarEl(p.name,26,p.deceased,p.stub));
-      var info = div({});
-      var nm = div({fontSize:"13px",fontWeight:"500",color:C.text}); nm.textContent=p.name;
-      var sub = div({fontSize:"11px",color:C.textLight}); sub.textContent=p.stub?"stub":[p.city,p.company].filter(Boolean).join(" · ");
-      info.appendChild(nm); info.appendChild(sub);
-      row.appendChild(info);
-      row.addEventListener("mouseenter",function(){ row.style.background=C.amberPale; });
-      row.addEventListener("mouseleave",function(){ row.style.background="transparent"; });
-      row.addEventListener("mousedown",function(e){ e.preventDefault(); onChange(p.id); input.value=""; if(dropdown){dropdown.remove();dropdown=null;} });
-      dropdown.appendChild(row);
+  var iw=div({position:"relative"});
+  var i=mk("input"); css(i,{width:"100%",padding:"10px 12px",borderRadius:"8px",border:"1.5px solid "+C.border,fontFamily:"inherit",fontSize:"14px",color:C.text,background:"#fff",outline:"none",boxSizing:"border-box"});
+  i.placeholder="Search by name…"; iw.appendChild(i);
+  var dd=null;
+  function showDD(q){
+    if(dd){dd.remove();dd=null;}
+    var f=S.people.filter(function(p){return excludeIds.indexOf(p.id)<0&&p.name&&p.name.toLowerCase().indexOf(q.toLowerCase())>=0;}).slice(0,8);
+    if(!f.length)return;
+    dd=div({position:"absolute",top:"100%",left:"0",right:"0",background:"#fff",borderRadius:"10px",boxShadow:C.sh,border:"1px solid "+C.border,zIndex:"300",marginTop:"4px",maxHeight:"220px",overflowY:"auto"});
+    f.forEach(function(p){
+      var r=div({padding:"10px 14px",display:"flex",alignItems:"center",gap:"10px",cursor:"pointer",borderBottom:"1px solid "+C.border});
+      r.appendChild(avatar(p.name,26,p.deceased,p.stub));
+      var info=div({});
+      var pn=div({fontSize:"13px",fontWeight:"500",color:C.text});pn.textContent=p.name;
+      var ps=div({fontSize:"11px",color:C.textL});ps.textContent=p.stub?"stub":[p.city,p.company].filter(Boolean).join(" · ");
+      info.appendChild(pn);info.appendChild(ps);r.appendChild(info);
+      r.addEventListener("mouseenter",function(){r.style.background=C.amberP;});
+      r.addEventListener("mouseleave",function(){r.style.background="";});
+      r.addEventListener("mousedown",function(e){e.preventDefault();onChange(p.id);i.value="";if(dd){dd.remove();dd=null;}});
+      dd.appendChild(r);
     });
-    inputWrap.appendChild(dropdown);
+    iw.appendChild(dd);
   }
-
-  input.addEventListener("input",function(){ showDropdown(input.value); });
-  input.addEventListener("focus",function(){ showDropdown(input.value); });
+  i.addEventListener("input",function(){showDD(i.value);});
+  i.addEventListener("focus",function(){showDD(i.value);});
   document.addEventListener("mousedown",function handler(e){
-    if (!inputWrap.contains(e.target)) { if(dropdown){dropdown.remove();dropdown=null;} document.removeEventListener("mousedown",handler); }
+    if(!iw.contains(e.target)){if(dd){dd.remove();dd=null;}document.removeEventListener("mousedown",handler);}
   });
-
-  wrap.appendChild(inputWrap);
-  return wrap;
+  wrap.appendChild(iw); return wrap;
 }
 
-function confirmDialog(msg, onYes, onNo) {
-  var overlay = div({position:"fixed",inset:"0",background:"rgba(0,0,0,0.4)",zIndex:"1000",display:"flex",alignItems:"center",justifyContent:"center",padding:"24px"});
-  var box = div({background:"#fff",borderRadius:"16px",padding:"24px",maxWidth:"320px",width:"100%",boxShadow:"0 8px 32px rgba(0,0,0,0.2)"});
-  var m = div({fontSize:"15px",color:C.text,marginBottom:"20px",lineHeight:"1.5"}); m.textContent=msg;
-  var btns = div({display:"flex",gap:"10px"});
-  var cancelB = btn("Cancel",function(){overlay.remove(); if(onNo)onNo();},"ghost",false,false);
-  cancelB.style.flex="1";
-  var delB = btn("Delete",function(){overlay.remove(); onYes();},"danger",false,false);
-  delB.style.flex="1";
-  btns.appendChild(cancelB); btns.appendChild(delB);
-  box.appendChild(m); box.appendChild(btns);
-  overlay.appendChild(box);
-  return overlay;
+function confirmDlg(msg,onYes){
+  var ov=div({position:"fixed",inset:"0",background:"rgba(0,0,0,.4)",zIndex:"2000",display:"flex",alignItems:"center",justifyContent:"center",padding:"24px"});
+  var box=div({background:"#fff",borderRadius:"16px",padding:"24px",maxWidth:"320px",width:"100%",boxShadow:"0 8px 32px rgba(0,0,0,.2)"});
+  var m=div({fontSize:"15px",color:C.text,marginBottom:"20px",lineHeight:"1.5"});m.textContent=msg;
+  var row=div({display:"flex",gap:"10px"});
+  var cb=btn("Cancel",function(){ov.remove();},"ghost",false,false); cb.style.flex="1";
+  var db=btn("Delete",function(){ov.remove();onYes();},"danger",false,false); db.style.flex="1";
+  row.appendChild(cb);row.appendChild(db);box.appendChild(m);box.appendChild(row);ov.appendChild(box);
+  return ov;
 }
 
-function emptyState(icon, title, sub) {
-  var d = div({textAlign:"center",padding:"48px 24px"});
-  var ic = div({fontSize:"40px",marginBottom:"12px"}); ic.textContent=icon;
-  var ti = div({fontSize:"16px",fontWeight:"600",color:C.text,marginBottom:"6px"}); ti.textContent=title;
-  var su = div({fontSize:"13px",color:C.textLight}); su.textContent=sub;
-  d.appendChild(ic); d.appendChild(ti); d.appendChild(su);
-  return d;
+function emptyState(icon,title,sub){
+  var d=div({textAlign:"center",padding:"48px 24px"});
+  var ic=div({fontSize:"40px",marginBottom:"12px"});ic.textContent=icon;
+  var ti=div({fontSize:"16px",fontWeight:"600",color:C.text,marginBottom:"6px"});ti.textContent=title;
+  var su=div({fontSize:"13px",color:C.textL});su.textContent=sub;
+  d.appendChild(ic);d.appendChild(ti);d.appendChild(su);return d;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// SCREENS
-// ═══════════════════════════════════════════════════════════════════════════════
-
-// ── Loading ───────────────────────────────────────────────────────────────────
-function renderLoading() {
-  var s = shell([]);
-  var d = div({display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",minHeight:"100vh",gap:"16px"});
-  var ic = div({fontSize:"40px"}); ic.textContent="🌳";
-  var t = div({fontSize:"16px",color:C.textMid,fontWeight:"500"}); t.textContent="Loading Family Directory…";
-  d.appendChild(ic); d.appendChild(t);
-  s.appendChild(d);
-  return s;
-}
-
-// ── Home ──────────────────────────────────────────────────────────────────────
-function renderHome() {
-  var lineages = STATE.lineages;
-  var people   = STATE.people;
-
-  var rightBtns = div({display:"flex",gap:"6px"});
-  rightBtns.appendChild(btn("🔍",function(){nav("search");},"ghost",true));
-  rightBtns.appendChild(btn("† Deceased",function(){nav("deceased");},"ghost",true));
-
-  var s = shell([topBar("Family Directory",null,rightBtns)]);
-  var body = div({padding:"20px 20px 40px"});
-
-  if (STATE.loadError) {
-    var warn = div({background:"#fff8e0",border:"1px solid #f0d060",borderRadius:"10px",padding:"10px 14px",marginBottom:"16px",fontSize:"13px",color:"#7a6010"});
-    warn.textContent = "⚠ "+STATE.loadError;
-    body.appendChild(warn);
-  }
-
-  var hd = div({fontSize:"22px",fontWeight:"700",color:C.text,marginBottom:"4px"}); hd.textContent="Lineages";
-  var sub = div({fontSize:"13px",color:C.textLight,marginBottom:"20px"}); sub.textContent="Your family across generations";
-  body.appendChild(hd); body.appendChild(sub);
-
-  if (!lineages.length) body.appendChild(emptyState("🌳","No lineages yet","Start by adding your first family lineage."));
-
-  var grid = div({display:"grid",gap:"12px",marginBottom:"20px"});
-  lineages.forEach(function(l) {
-    var members = people.filter(function(p){return p.lineageId===l.id;});
-    var stubs   = members.filter(function(p){return p.stub;}).length;
-    var alive   = members.filter(function(p){return !p.deceased;}).length;
-    var card = div({background:C.card,borderRadius:"14px",padding:"16px 18px",boxShadow:C.shadow,cursor:"pointer",display:"flex",alignItems:"center",gap:"14px"});
-    var icon = div({width:"44px",height:"44px",borderRadius:"12px",background:C.amberLight,display:"flex",alignItems:"center",justifyContent:"center",fontSize:"20px",flexShrink:"0"});
-    icon.textContent="🌳";
-    var info = div({flex:"1"});
-    var nm = div({fontSize:"15px",fontWeight:"600",color:C.text}); nm.textContent=l.name+" Lineage";
-    var st = div({fontSize:"12px",color:C.textLight,marginTop:"2px"});
-    st.textContent = members.length+" members · "+alive+" living"+(stubs?" · "+stubs+" stubs":"");
-    info.appendChild(nm); info.appendChild(st);
-    var arr = div({color:C.textLight,fontSize:"18px",flexShrink:"0"}); arr.textContent="›";
-    card.appendChild(icon); card.appendChild(info); card.appendChild(arr);
-    card.addEventListener("click",function(){nav("lineage",{lineageId:l.id});});
-    grid.appendChild(card);
-  });
-  body.appendChild(grid);
-
-  var addLin = btn("+ Add Lineage",function(){nav("addLineage");},"primary",false,false);
-  addLin.style.width="100%"; addLin.style.marginBottom="20px";
-  body.appendChild(addLin);
-
-  // Export / Import
-  var xsec = div({borderTop:"1px solid "+C.border,paddingTop:"16px"});
-  body.appendChild(xsec);
-  xsec.appendChild(secLbl("Export"));
-  var xgrid = div({display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:"8px",marginBottom:"10px"});
-  var jb=btn("⬇ JSON",function(){exportJSON(lineages,people);},"secondary",true,!people.length);
-  var cb=btn("⬇ CSV",function(){exportCSV(lineages,people);},"secondary",true,!people.length);
-  var pb=btn("🖨 PDF",function(){exportPDF(lineages,people);},"secondary",true,!people.length);
-  [jb,cb,pb].forEach(function(b){b.style.fontSize="12px";});
-  xgrid.appendChild(jb); xgrid.appendChild(cb); xgrid.appendChild(pb);
-  xsec.appendChild(xgrid);
-
-  xsec.appendChild(secLbl("Import / Transfer"));
-  var importGrid = div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"8px",marginBottom:"8px"});
-
-  // JSON import
-  var fileInput = el("input",{type:"file",accept:".json",style:{display:"none"}});
-  fileInput.addEventListener("change",function(e){
-    var file=e.target.files&&e.target.files[0]; if(!file) return;
-    var reader=new FileReader();
-    reader.onload=function(ev){
-      try {
-        var parsed=JSON.parse(ev.target.result);
-        if (!parsed.lineages||!parsed.people) { showToast("Invalid file",true); return; }
-        var synced=syncLinks(parsed.people);
-        // Bulk upload to sheet
-        showToast("Uploading to Google Sheets…");
-        API.bulkImport(parsed.lineages,synced).then(function(){
-          STATE.lineages=parsed.lineages; STATE.people=synced;
-          mirrorSave(STATE.lineages,STATE.people);
-          showToast("Imported "+synced.length+" people");
-          render();
-        }).catch(function(err){ showToast("Upload failed: "+err.message,true); });
-      } catch(e){ showToast("Could not read file",true); }
-    };
-    reader.readAsText(file);
-    e.target.value="";
-  });
-  var ib=btn("⬆ Import JSON",function(){fileInput.click();},"ghost",true,false);
-  importGrid.appendChild(ib);
-
-  // Refresh from sheet
-  var rb=btn("↻ Refresh",function(){
-    showToast("Refreshing…");
-    API.getAll().then(function(data){
-      STATE.lineages=data.lineages||[]; STATE.people=data.people||[];
-      mirrorSave(STATE.lineages,STATE.people);
-      showToast("Refreshed"); render();
-    }).catch(function(e){ showToast("Refresh failed: "+e.message,true); });
-  },"ghost",true,false);
-  importGrid.appendChild(rb);
-  xsec.appendChild(importGrid);
-  xsec.appendChild(fileInput);
-
-  var note=div({fontSize:"12px",color:C.textLight,marginTop:"8px",lineHeight:"1.5"});
-  note.textContent="Export JSON from test app → Import here to transfer all data to Google Sheets.";
-  xsec.appendChild(note);
-
-  s.appendChild(body);
-  return s;
-}
-
-// ── Add Lineage ───────────────────────────────────────────────────────────────
-function renderAddLineage() {
-  var name = "";
-  var s = shell([topBar("New Lineage", btn("← Back",function(){nav("home");},"ghost",true))]);
-  var body = div({padding:"24px 20px"});
-  body.appendChild(inp("Lineage / Surname", name, function(v){name=v;}, {placeholder:"e.g. Pathak, Kanade…"}));
-  var sb = btn("Create Lineage",function(){
-    if (!name.trim()) { showToast("Enter a name",true); return; }
-    var newL = {id:uid(),name:name.trim(),createdAt:todayDDMMYYYY()};
-    STATE.lineages.push(newL);
-    mirrorSave(STATE.lineages,STATE.people);
-    apiSaveLineage(newL).then(function(){ showToast(name+" Lineage created"); });
-    nav("lineage",{lineageId:newL.id});
-  },"primary",false,false);
-  sb.style.width="100%";
-  body.appendChild(sb);
-  s.appendChild(body);
-  return s;
-}
-
-// ── Lineage Screen ────────────────────────────────────────────────────────────
-function renderLineage() {
-  var lineageId = STATE.ctx.lineageId;
-  var lineage   = STATE.lineages.find(function(l){return l.id===lineageId;});
-  var people    = STATE.people;
-  if (!lineage) { nav("home"); return renderHome(); }
-
-  var members   = people.filter(function(p){return p.lineageId===lineageId;});
-  var memberIds = new Set(members.map(function(p){return p.id;}));
-
-  // Roots: no parent in this lineage
-  var rawRoots = members.filter(function(p){
-    if (p.fatherId && memberIds.has(p.fatherId)) return false;
-    if (p.motherId && memberIds.has(p.motherId)) return false;
-    return true;
-  });
-  var rootSpouseIds = new Set(rawRoots.map(function(r){return r.spouseId;}).filter(Boolean));
-  var roots = rawRoots.filter(function(r){return !rootSpouseIds.has(r.id);});
-
-  var treeData = buildTree(roots.map(function(r){return r.id;}), people);
-  var inTree   = collectTreeIds(treeData);
-  var orphans  = members.filter(function(p){return !inTree.has(p.id);});
-  var stubs    = members.filter(function(p){return p.stub;});
-
-  var rightBtns = div({display:"flex",gap:"6px"});
-  rightBtns.appendChild(btn("⚡","function(){nav('quickAdd',{lineageId:lineageId});}","green",true)); // placeholder
-  rightBtns.appendChild(btn("⚡",function(){nav("quickAdd",{lineageId:lineageId});},"green",true));
-  rightBtns.appendChild(btn("+ Family",function(){nav("addFamily",{lineageId:lineageId});},"primary",true));
-
-  // fix: rebuild rightBtns properly
-  rightBtns = div({display:"flex",gap:"6px"});
-  var qb = btn("⚡ Quick",function(){nav("quickAdd",{lineageId:lineageId});},"green",true);
-  var fb = btn("+ Family",function(){nav("addFamily",{lineageId:lineageId});},"primary",true);
-  rightBtns.appendChild(qb); rightBtns.appendChild(fb);
-
-  var s = shell([topBar(lineage.name+" Lineage", btn("← Back",function(){nav("home");},"ghost",true), rightBtns)]);
-  var body = div({padding:"16px 20px 40px"});
-
-  if (!members.length) {
-    var tip = div({textAlign:"center",padding:"28px 16px",background:C.stubBg,borderRadius:"14px",border:"1.5px dashed "+C.stubBorder,marginBottom:"20px"});
-    var ic=div({fontSize:"28px",marginBottom:"8px"}); ic.textContent="⚡";
-    var ti=div({fontSize:"14px",fontWeight:"600",color:C.text,marginBottom:"6px"}); ti.textContent="Start with Quick Add";
-    var su=div({fontSize:"13px",color:C.textLight,marginBottom:"14px"}); su.textContent="Dump all names first — link and fill details later.";
-    var qb2=btn("⚡ Quick Add Names",function(){nav("quickAdd",{lineageId:lineageId});},"green",false,false);
-    tip.appendChild(ic); tip.appendChild(ti); tip.appendChild(su); tip.appendChild(qb2);
-    body.appendChild(tip);
-  }
-
-  if (stubs.length) {
-    var sb2 = div({background:C.stubBg,border:"1px solid "+C.stubBorder,borderRadius:"10px",padding:"10px 14px",marginBottom:"14px",display:"flex",gap:"10px",alignItems:"center"});
-    var si=div({}); si.textContent="✏️";
-    var st2=div({fontSize:"13px",color:"#5a7a30"});
-    st2.innerHTML="<strong>"+stubs.length+" stub"+(stubs.length>1?"s":"")+"</strong> waiting — tap to fill.";
-    sb2.appendChild(si); sb2.appendChild(st2);
-    body.appendChild(sb2);
-  }
-
-  // Tree
-  if (treeData.length) {
-    var treeWrap = div({overflowX:"auto",paddingBottom:"8px",marginBottom:"20px"});
-    var treeInner = div({padding:"8px 4px",minWidth:"max-content"});
-    treeInner.appendChild(renderTreeForest(treeData));
-    treeWrap.appendChild(treeInner);
-    body.appendChild(treeWrap);
-  }
-
-  // Orphans
-  if (orphans.length) {
-    body.appendChild(secLbl("Unlinked Members"));
-    var og = div({display:"grid",gap:"8px",marginBottom:"16px"});
-    orphans.forEach(function(p){ og.appendChild(personRowEl(p)); });
-    body.appendChild(og);
-  }
-
-  // All members
-  if (members.length) {
-    body.appendChild(div({borderTop:"1px solid "+C.border,paddingTop:"14px"}));
-    body.appendChild(secLbl("All Members ("+members.length+")"));
-    var mg = div({display:"grid",gap:"8px"});
-    members.forEach(function(p){ mg.appendChild(personRowEl(p)); });
-    body.appendChild(mg);
-  }
-
-  s.appendChild(body);
-  return s;
-}
-
-// ── Tree rendering ────────────────────────────────────────────────────────────
-function renderTreeForest(treeData) {
-  var wrap = div({display:"flex",gap:"32px",alignItems:"flex-start"});
-  treeData.forEach(function(node){ wrap.appendChild(renderTreeNode(node)); });
-  return wrap;
-}
-
-function renderTreeNode(node) {
-  var person=node.person, spouse=node.spouse, children=node.children;
-  var col = div({display:"flex",flexDirection:"column",alignItems:"center"});
-
-  // Couple
-  var couple = div({display:"flex",gap:"6px",alignItems:"center"});
-  couple.appendChild(treeCardEl(person));
-  if (spouse) {
-    var line=div({width:"14px",height:"2px",background:C.amberLight,flexShrink:"0"});
-    couple.appendChild(line);
-    couple.appendChild(treeCardEl(spouse, true));
-  }
-  col.appendChild(couple);
-
-  // Children
-  if (children.length) {
-    var vline=div({width:"2px",height:"16px",background:C.amberLight});
-    col.appendChild(vline);
-    var childRow=div({position:"relative",display:"flex",alignItems:"flex-start"});
-    if (children.length>1) {
-      var hline=div({position:"absolute",top:"0",left:"50%",transform:"translateX(-50%)",height:"2px",background:C.amberLight,width:"calc(100% - 40px)"});
-      childRow.appendChild(hline);
-    }
-    children.forEach(function(child){
-      var childWrap=div({display:"flex",flexDirection:"column",alignItems:"center",padding:"0 10px"});
-      childWrap.appendChild(div({width:"2px",height:"16px",background:C.amberLight}));
-      childWrap.appendChild(renderTreeNode(child));
-      childRow.appendChild(childWrap);
-    });
-    col.appendChild(childRow);
-  }
-  return col;
-}
-
-function treeCardEl(person, secondary) {
-  var card=div({
-    background: person.stub?C.stubBg: secondary?C.amberPale:C.card,
-    border:"1.5px solid "+(person.stub?C.stubBorder: person.deceased?"#d0c8bc":C.amberLight),
-    borderRadius:"10px", padding:"8px 12px", cursor:"pointer", boxShadow:C.shadow,
-    minWidth:"108px", maxWidth:"148px", opacity:person.deceased?0.55:1
-  });
-  var row=div({display:"flex",gap:"7px",alignItems:"center"});
-  row.appendChild(avatarEl(person.name,28,person.deceased,person.stub));
-  var info=div({});
-  var nm=div({fontSize:"12px",fontWeight:"600",color:person.stub?"#5a7a30":C.text,lineHeight:"1.3"});
-  nm.textContent=person.name+(person.deceased?" †":"");
-  info.appendChild(nm);
-  if (person.stub){var s=div({fontSize:"10px",color:"#7a9a40"});s.textContent="tap to fill";info.appendChild(s);}
-  else if(person.city){var ct=div({fontSize:"10px",color:C.textLight});ct.textContent=person.city;info.appendChild(ct);}
-  row.appendChild(info);
-  card.appendChild(row);
-  card.addEventListener("click",function(){nav(person.stub?"editPerson":"person",{personId:person.id});});
-  return card;
-}
-
-function personRowEl(person) {
-  var people=STATE.people;
-  var spouse=people.find(function(p){return p.id===person.spouseId;});
-  var card=div({
-    background:person.stub?C.stubBg:C.card, borderRadius:"10px", padding:"11px 14px",
-    boxShadow:C.shadow, cursor:"pointer", display:"flex", alignItems:"center", gap:"12px",
-    border:"1px solid "+(person.stub?C.stubBorder:"transparent")
-  });
-  card.appendChild(avatarEl(person.name,36,person.deceased,person.stub));
+function personRow(person){
+  var sp=S.people.find(function(p){return p.id===person.spouseId;});
+  var card=div({background:person.stub?C.stBg:C.card,borderRadius:"10px",padding:"11px 14px",
+    boxShadow:C.sh,cursor:"pointer",display:"flex",alignItems:"center",gap:"12px",
+    border:"1px solid "+(person.stub?C.stB:"transparent")});
+  card.appendChild(avatar(person.name,36,person.deceased,person.stub));
   var info=div({flex:"1"});
-  var nm=div({fontSize:"14px",fontWeight:"600",color:person.stub?"#5a7a30":person.deceased?C.textLight:C.text});
+  var nm=div({fontSize:"14px",fontWeight:"600",color:person.stub?"#5a7a30":person.deceased?C.textL:C.text});
   nm.textContent=person.name+(person.deceased?" †":"");
-  var sub=div({fontSize:"12px",color:C.textLight});
-  sub.textContent=person.stub?"Stub — tap to fill":[person.city,person.company,spouse?"↔ "+spouse.name:""].filter(Boolean).join(" · ");
-  info.appendChild(nm); info.appendChild(sub);
-  card.appendChild(info);
-  var arr=div({color:person.stub?"#7a9a40":C.textLight}); arr.textContent=person.stub?"✏️":"›";
+  var sub=div({fontSize:"12px",color:C.textL});
+  sub.textContent=person.stub?"Stub — tap to fill":[person.city,person.company,sp?"↔ "+sp.name:""].filter(Boolean).join(" · ");
+  info.appendChild(nm);info.appendChild(sub);card.appendChild(info);
+  var arr=div({color:person.stub?"#7a9a40":C.textL});arr.textContent=person.stub?"✏️":"›";
   card.appendChild(arr);
   card.addEventListener("click",function(){nav(person.stub?"editPerson":"person",{personId:person.id});});
   return card;
 }
 
-// ── Quick Add ─────────────────────────────────────────────────────────────────
-function renderQuickAdd() {
-  var lineageId=STATE.ctx.lineageId;
-  var lineage=STATE.lineages.find(function(l){return l.id===lineageId;});
-  if (!lineage) { nav("home"); return renderHome(); }
+// ─────────────────────────────────────────────────────────────────────────────
+// EXPORTS
+// ─────────────────────────────────────────────────────────────────────────────
+function dlBlob(content,filename,type){
+  var b=new Blob([content],{type:type});
+  var u=URL.createObjectURL(b);
+  var a=mk("a"); a.href=u; a.download=filename; a.click(); URL.revokeObjectURL(u);
+}
+function exportJSON(){dlBlob(JSON.stringify({lineages:S.lineages,people:S.people},null,2),"family-directory.json","application/json");}
+function exportCSV(){
+  var getN=function(id){var p=S.people.find(function(x){return x.id===id;});return p?p.name:"";};
+  var hdr=["Name","Lineage","Spouse","Father","Mother","Phone","City","Company","Email","Deceased","Added"];
+  var rows=S.people.map(function(p){
+    return [p.name,(S.lineages.find(function(l){return l.id===p.lineageId;})||{}).name||"",
+      getN(p.spouseId),getN(p.fatherId),getN(p.motherId),
+      p.phone,p.city,p.company,p.email,p.deceased?"Yes":"No",p.createdAt||""
+    ].map(function(v){return'"'+(v||"").replace(/"/g,'""')+'"';});
+  });
+  dlBlob([hdr.join(",")].concat(rows.map(function(r){return r.join(",");})).join("\r\n"),"family-directory.csv","text/csv");
+}
+function exportPDF(){
+  var getN=function(id){var p=S.people.find(function(x){return x.id===id;});return p?p.name:"—";};
+  var html='<html><head><style>body{font-family:Georgia,serif;color:#1a1208;margin:32px;line-height:1.5}h1{font-size:22px;border-bottom:2px solid #c8922a;padding-bottom:8px;margin-bottom:24px}h2{font-size:14px;color:#c8922a;margin:28px 0 10px;text-transform:uppercase;letter-spacing:.06em}table{width:100%;border-collapse:collapse;font-size:12px;margin-bottom:20px}th{background:#f0e6d2;text-align:left;padding:6px 9px;font-size:10px;text-transform:uppercase;letter-spacing:.05em}td{padding:6px 9px;border-bottom:1px solid #ede8df}.dec{opacity:.55;font-style:italic}@media print{body{margin:16px}}</style></head><body><h1>Family Directory</h1>';
+  S.lineages.forEach(function(l){
+    var mem=S.people.filter(function(p){return p.lineageId===l.id;});
+    if(!mem.length)return;
+    html+='<h2>'+l.name+' Lineage</h2><table><tr><th>Name</th><th>Spouse</th><th>Father</th><th>Mother</th><th>City</th><th>Phone</th><th>Company</th><th>Added</th></tr>';
+    mem.forEach(function(p){html+='<tr'+(p.deceased?' class="dec"':'')+'><td>'+p.name+(p.deceased?' †':'')+'</td><td>'+getN(p.spouseId)+'</td><td>'+getN(p.fatherId)+'</td><td>'+getN(p.motherId)+'</td><td>'+(p.city||'')+'</td><td>'+(p.phone||'')+'</td><td>'+(p.company||'')+'</td><td>'+(p.createdAt||'')+'</td></tr>';});
+    html+='</table>';
+  });
+  html+='</body></html>';
+  var w=window.open("","_blank");
+  if(!w){alert("Allow popups to print PDF");return;}
+  w.document.write(html); w.document.close(); w.focus(); setTimeout(function(){w.print();},600);
+}
 
-  var raw="";
-  var s=shell([topBar("Quick Add Names",btn("← Back",function(){nav("lineage",{lineageId:lineageId});},"ghost",true))]);
-  var body=div({padding:"20px 20px 40px"});
+// ─────────────────────────────────────────────────────────────────────────────
+// MAIN RENDER ROUTER
+// ─────────────────────────────────────────────────────────────────────────────
+function render(){
+  var root=document.getElementById("root");
+  root.innerHTML="";
+  var screens={
+    loading:renderLoading, home:renderHome, addLineage:renderAddLineage,
+    lineage:renderLineage, quickAdd:renderQuickAdd, addFamily:renderAddFamily,
+    person:renderPerson, editPerson:renderEditPerson, deceased:renderDeceased, search:renderSearch
+  };
+  var fn=screens[S.screen]||renderHome;
+  try{ root.appendChild(fn()); }
+  catch(e){ console.error("Render error:",e); root.appendChild(renderError(e)); }
+}
 
-  var tip=div({background:C.stubBg,border:"1.5px solid "+C.stubBorder,borderRadius:"12px",padding:"12px 14px",marginBottom:"16px",fontSize:"13px",color:"#5a7a30",lineHeight:"1.6"});
+function renderError(e){
+  var d=shell();
+  var msg=div({padding:"32px 20px",color:C.red,fontSize:"14px",lineHeight:"1.6"});
+  msg.textContent="An error occurred: "+(e&&e.message||String(e));
+  d.appendChild(msg);
+  var hb=btn("← Home",function(){nav("home");},"ghost",false,false); hb.style.margin="0 20px";
+  d.appendChild(hb);
+  return d;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SCREENS
+// ─────────────────────────────────────────────────────────────────────────────
+function renderLoading(){
+  var s=shell();
+  var d=div({display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",minHeight:"100vh",gap:"16px"});
+  var ic=div({fontSize:"40px"});ic.textContent="🌳";
+  var t=div({fontSize:"16px",color:C.textM,fontWeight:"500"});t.textContent="Loading Family Directory…";
+  d.appendChild(ic);d.appendChild(t);s.appendChild(d);return s;
+}
+
+// HOME
+function renderHome(){
+  var rb=div({display:"flex",gap:"6px"});
+  rb.appendChild(btn("🔍",function(){nav("search");},"ghost",true));
+  rb.appendChild(btn("† Deceased",function(){nav("deceased");},"ghost",true));
+  var s=shell(); s.appendChild(topBar("Family Directory",null,rb));
+  var body=div({padding:"20px 20px 40px"}); s.appendChild(body);
+
+  if(S.loadError){
+    var w=div({background:"#fff8e0",border:"1px solid #f0d060",borderRadius:"10px",padding:"10px 14px",marginBottom:"16px",fontSize:"13px",color:"#7a6010"});
+    w.textContent="⚠ "+S.loadError; body.appendChild(w);
+  }
+
+  var hd=div({fontSize:"22px",fontWeight:"700",color:C.text,marginBottom:"4px"});hd.textContent="Lineages";
+  var sub=div({fontSize:"13px",color:C.textL,marginBottom:"20px"});sub.textContent="Your family across generations";
+  body.appendChild(hd);body.appendChild(sub);
+  if(!S.lineages.length)body.appendChild(emptyState("🌳","No lineages yet","Start by adding your first lineage."));
+
+  var grid=div({display:"grid",gap:"12px",marginBottom:"20px"});
+  S.lineages.forEach(function(l){
+    var mem=S.people.filter(function(p){return p.lineageId===l.id;});
+    var stubs=mem.filter(function(p){return p.stub;}).length;
+    var alive=mem.filter(function(p){return !p.deceased;}).length;
+    var card=div({background:C.card,borderRadius:"14px",padding:"16px 18px",boxShadow:C.sh,cursor:"pointer",display:"flex",alignItems:"center",gap:"14px"});
+    var ic2=div({width:"44px",height:"44px",borderRadius:"12px",background:C.amberL,display:"flex",alignItems:"center",justifyContent:"center",fontSize:"20px",flexShrink:"0"});ic2.textContent="🌳";
+    var info=div({flex:"1"});
+    var nm=div({fontSize:"15px",fontWeight:"600",color:C.text});nm.textContent=l.name+" Lineage";
+    var st=div({fontSize:"12px",color:C.textL,marginTop:"2px"});
+    st.textContent=mem.length+" members · "+alive+" living"+(stubs?" · "+stubs+" stubs":"");
+    info.appendChild(nm);info.appendChild(st);
+    var arr=div({color:C.textL,fontSize:"18px",flexShrink:"0"});arr.textContent="›";
+    card.appendChild(ic2);card.appendChild(info);card.appendChild(arr);
+    card.addEventListener("click",function(){nav("lineage",{lineageId:l.id});});
+    grid.appendChild(card);
+  });
+  body.appendChild(grid);
+  var ab=btn("+ Add Lineage",function(){nav("addLineage");},"primary",false,false); ab.style.width="100%"; ab.style.marginBottom="20px"; body.appendChild(ab);
+
+  // Data section
+  var dsec=div({borderTop:"1px solid "+C.border,paddingTop:"16px"}); body.appendChild(dsec);
+  dsec.appendChild(secLabel("Export"));
+  var xg=div({display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:"8px",marginBottom:"12px"});
+  var noData=!S.people.length;
+  var jb2=btn("⬇ JSON",exportJSON,"secondary",true,noData);
+  var cb2=btn("⬇ CSV",exportCSV,"secondary",true,noData);
+  var pb2=btn("🖨 PDF",exportPDF,"secondary",true,noData);
+  xg.appendChild(jb2);xg.appendChild(cb2);xg.appendChild(pb2);dsec.appendChild(xg);
+
+  dsec.appendChild(secLabel("Import / Transfer"));
+  var ig=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"8px",marginBottom:"8px"});
+
+  var fi=mk("input"); fi.type="file"; fi.accept=".json"; css(fi,{display:"none"});
+  fi.addEventListener("change",function(e){
+    var file=e.target.files&&e.target.files[0]; if(!file)return;
+    var r=new FileReader();
+    r.onload=function(ev){
+      try{
+        var parsed=JSON.parse(ev.target.result);
+        if(!parsed.lineages||!parsed.people){toast("Invalid file",true);return;}
+        var synced=syncLinks(parsed.people);
+        toast("Uploading to Google Sheets…");
+        API.bulkImport(parsed.lineages,synced).then(function(){
+          S.lineages=parsed.lineages; S.people=synced;
+          mSave(S.lineages,S.people); toast("Imported "+synced.length+" people"); render();
+        }).catch(function(err){toast("Upload failed: "+err.message,true);});
+      }catch(e2){toast("Could not read file",true);}
+    };
+    r.readAsText(file); e.target.value="";
+  });
+  var ib2=btn("⬆ Import JSON",function(){fi.click();},"ghost",true,false);
+  var rfb=btn("↻ Refresh",function(){
+    toast("Refreshing…");
+    API.getAll().then(function(d){
+      S.lineages=d.lineages||[]; S.people=d.people||[];
+      mSave(S.lineages,S.people); toast("Refreshed"); render();
+    }).catch(function(e){toast("Refresh failed: "+e.message,true);});
+  },"ghost",true,false);
+  ig.appendChild(ib2);ig.appendChild(rfb);
+  dsec.appendChild(ig);dsec.appendChild(fi);
+  var note=div({fontSize:"12px",color:C.textL,marginTop:"8px",lineHeight:"1.5"});
+  note.textContent="Export JSON from test → Import here to migrate all data.";
+  dsec.appendChild(note);
+  return s;
+}
+
+// ADD LINEAGE
+function renderAddLineage(){
+  var name="";
+  var s=shell(); s.appendChild(topBar("New Lineage",btn("← Back",function(){nav("home");},"ghost",true)));
+  var body=div({padding:"24px 20px"}); s.appendChild(body);
+  body.appendChild(inpEl("Lineage / Surname",name,function(v){name=v;},false,"e.g. Pathak, Kanade…"));
+  var sb2=btn("Create Lineage",function(){
+    if(!name.trim()){toast("Enter a name",true);return;}
+    var newL={id:uid(),name:name.trim(),createdAt:today()};
+    S.lineages.push(newL);
+    mSave(S.lineages,S.people);
+    nav("lineage",{lineageId:newL.id}); // nav first — no blank page
+    API.saveLineage(newL).then(function(){toast(newL.name+" Lineage saved to sheet");}).catch(function(e){toast("Sheet save failed: "+e.message,true);});
+  },"primary",false,false);
+  sb2.style.width="100%"; body.appendChild(sb2);
+  return s;
+}
+
+// LINEAGE
+function renderLineage(){
+  var lineageId=S.ctx.lineageId;
+  var lineage=S.lineages.find(function(l){return l.id===lineageId;});
+  if(!lineage){nav("home");return renderHome();}
+
+  var mem=S.people.filter(function(p){return p.lineageId===lineageId;});
+  var mids=new Set(mem.map(function(p){return p.id;}));
+  var rawR=mem.filter(function(p){
+    if(p.fatherId&&mids.has(p.fatherId))return false;
+    if(p.motherId&&mids.has(p.motherId))return false;
+    return true;
+  });
+  var rspids=new Set(rawR.map(function(r){return r.spouseId;}).filter(Boolean));
+  var roots=rawR.filter(function(r){return !rspids.has(r.id);});
+  var treeData=buildTree(roots.map(function(r){return r.id;}),S.people);
+  var inTree=collectTreeIds(treeData);
+  var orphans=mem.filter(function(p){return !inTree.has(p.id);});
+  var stubs=mem.filter(function(p){return p.stub;});
+
+  var rb2=div({display:"flex",gap:"6px"});
+  rb2.appendChild(btn("⚡ Quick",function(){nav("quickAdd",{lineageId:lineageId});},"green",true));
+  rb2.appendChild(btn("+ Family",function(){nav("addFamily",{lineageId:lineageId});},"primary",true));
+
+  var s=shell(); s.appendChild(topBar(lineage.name+" Lineage",btn("← Back",function(){nav("home");},"ghost",true),rb2));
+  var body=div({padding:"16px 20px 40px"}); s.appendChild(body);
+
+  if(!mem.length){
+    var tip=div({textAlign:"center",padding:"28px 16px",background:C.stBg,borderRadius:"14px",border:"1.5px dashed "+C.stB,marginBottom:"20px"});
+    var ic3=div({fontSize:"28px",marginBottom:"8px"});ic3.textContent="⚡";
+    var ti2=div({fontSize:"14px",fontWeight:"600",color:C.text,marginBottom:"6px"});ti2.textContent="Start with Quick Add";
+    var su2=div({fontSize:"13px",color:C.textL,marginBottom:"14px"});su2.textContent="Dump all names first — link and fill details later.";
+    var qb3=btn("⚡ Quick Add Names",function(){nav("quickAdd",{lineageId:lineageId});},"green",false,false);
+    tip.appendChild(ic3);tip.appendChild(ti2);tip.appendChild(su2);tip.appendChild(qb3);body.appendChild(tip);
+  }
+
+  if(stubs.length){
+    var sb3=div({background:C.stBg,border:"1px solid "+C.stB,borderRadius:"10px",padding:"10px 14px",marginBottom:"14px",display:"flex",gap:"10px",alignItems:"center"});
+    var si2=div({});si2.textContent="✏️";
+    var st3=div({fontSize:"13px",color:"#5a7a30"});
+    st3.innerHTML="<strong>"+stubs.length+" stub"+(stubs.length>1?"s":"")+"</strong> waiting — tap to fill.";
+    sb3.appendChild(si2);sb3.appendChild(st3);body.appendChild(sb3);
+  }
+
+  if(treeData.length){
+    var tw=div({overflowX:"auto",paddingBottom:"8px",marginBottom:"20px"});
+    var ti3=div({padding:"8px 4px",minWidth:"max-content"});
+    ti3.appendChild(renderForest(treeData));
+    tw.appendChild(ti3);body.appendChild(tw);
+  }
+
+  if(orphans.length){
+    body.appendChild(secLabel("Unlinked Members"));
+    var og=div({display:"grid",gap:"8px",marginBottom:"16px"});
+    orphans.forEach(function(p){og.appendChild(personRow(p));});
+    body.appendChild(og);
+  }
+
+  if(mem.length){
+    body.appendChild(div({borderTop:"1px solid "+C.border,paddingTop:"14px"}));
+    body.appendChild(secLabel("All Members ("+mem.length+")"));
+    var mg=div({display:"grid",gap:"8px"});
+    mem.forEach(function(p){mg.appendChild(personRow(p));});
+    body.appendChild(mg);
+  }
+  return s;
+}
+
+function renderForest(nodes){
+  var w=div({display:"flex",gap:"32px",alignItems:"flex-start"});
+  nodes.forEach(function(n){w.appendChild(renderNode(n));});
+  return w;
+}
+function renderNode(node){
+  var col=div({display:"flex",flexDirection:"column",alignItems:"center"});
+  var couple=div({display:"flex",gap:"6px",alignItems:"center"});
+  couple.appendChild(treeCard(node.person));
+  if(node.spouse){
+    couple.appendChild(div({width:"14px",height:"2px",background:C.amberL,flexShrink:"0"}));
+    couple.appendChild(treeCard(node.spouse,true));
+  }
+  col.appendChild(couple);
+  if(node.children.length){
+    col.appendChild(div({width:"2px",height:"16px",background:C.amberL}));
+    var crow=div({position:"relative",display:"flex",alignItems:"flex-start"});
+    if(node.children.length>1){
+      var hline=div({position:"absolute",top:"0",left:"50%",transform:"translateX(-50%)",height:"2px",background:C.amberL,width:"calc(100% - 40px)"});
+      crow.appendChild(hline);
+    }
+    node.children.forEach(function(ch){
+      var cw=div({display:"flex",flexDirection:"column",alignItems:"center",padding:"0 10px"});
+      cw.appendChild(div({width:"2px",height:"16px",background:C.amberL}));
+      cw.appendChild(renderNode(ch));
+      crow.appendChild(cw);
+    });
+    col.appendChild(crow);
+  }
+  return col;
+}
+function treeCard(p,secondary){
+  var card=div({background:p.stub?C.stBg:secondary?C.amberP:C.card,
+    border:"1.5px solid "+(p.stub?C.stB:p.deceased?"#d0c8bc":C.amberL),
+    borderRadius:"10px",padding:"8px 12px",cursor:"pointer",boxShadow:C.sh,
+    minWidth:"108px",maxWidth:"148px",opacity:p.deceased?"0.55":"1"});
+  var row=div({display:"flex",gap:"7px",alignItems:"center"});
+  row.appendChild(avatar(p.name,28,p.deceased,p.stub));
+  var info=div({});
+  var nm2=div({fontSize:"12px",fontWeight:"600",color:p.stub?"#5a7a30":C.text,lineHeight:"1.3"});
+  nm2.textContent=p.name+(p.deceased?" †":"");
+  info.appendChild(nm2);
+  if(p.stub){var s2=div({fontSize:"10px",color:"#7a9a40"});s2.textContent="tap to fill";info.appendChild(s2);}
+  else if(p.city){var ct=div({fontSize:"10px",color:C.textL});ct.textContent=p.city;info.appendChild(ct);}
+  row.appendChild(info);card.appendChild(row);
+  card.addEventListener("click",function(){nav(p.stub?"editPerson":"person",{personId:p.id});});
+  return card;
+}
+
+// QUICK ADD
+function renderQuickAdd(){
+  var lineageId=S.ctx.lineageId;
+  var lineage=S.lineages.find(function(l){return l.id===lineageId;});
+  if(!lineage){nav("home");return renderHome();}
+  var s=shell(); s.appendChild(topBar("Quick Add Names",btn("← Back",function(){nav("lineage",{lineageId:lineageId});},"ghost",true)));
+  var body=div({padding:"20px 20px 40px"}); s.appendChild(body);
+  var tip=div({background:C.stBg,border:"1.5px solid "+C.stB,borderRadius:"12px",padding:"12px 14px",marginBottom:"14px",fontSize:"13px",color:"#5a7a30",lineHeight:"1.6"});
   tip.textContent="One name per line. Added as stubs — link and fill details any time.";
   body.appendChild(tip);
+  var lbl2=div({fontSize:"11px",color:C.textM,fontWeight:"600",letterSpacing:"0.07em",textTransform:"uppercase",marginBottom:"5px"});lbl2.textContent="NAMES";body.appendChild(lbl2);
+  var ta=mk("textarea"); css(ta,{width:"100%",padding:"12px 14px",borderRadius:"10px",border:"1.5px solid "+C.border,fontFamily:"inherit",fontSize:"14px",color:C.text,background:"#fff",outline:"none",boxSizing:"border-box",lineHeight:"1.8",resize:"vertical"});
+  ta.rows=10; ta.placeholder="Ramchandra Pathak\nSuresh Pathak\n…"; body.appendChild(ta);
+  var previewDiv=div({marginBottom:"14px"}); body.appendChild(previewDiv);
+  var addBtn=btn("⚡ Add Names",null,"primary",false,true); addBtn.style.width="100%"; body.appendChild(addBtn);
 
-  var lbl=div({fontSize:"11px",color:C.textMid,fontWeight:"600",letterSpacing:"0.07em",textTransform:"uppercase",marginBottom:"5px"});
-  lbl.textContent="NAMES";
-  body.appendChild(lbl);
-
-  var ta=el("textarea",{style:{width:"100%",padding:"12px 14px",borderRadius:"10px",border:"1.5px solid "+C.border,fontFamily:"inherit",fontSize:"14px",color:C.text,background:"#fff",outline:"none",boxSizing:"border-box",lineHeight:"1.8",resize:"vertical"}});
-  ta.rows=10; ta.placeholder="Ramchandra Pathak\nSuresh Pathak\nMeena Pathak\n…";
-  body.appendChild(ta);
-
-  var previewDiv=div({marginBottom:"16px"});
-  body.appendChild(previewDiv);
-
-  var addBtn=btn("⚡ Add Names",function(){},"primary",false,true);
-  addBtn.style.width="100%";
-  body.appendChild(addBtn);
-
-  function updatePreview() {
-    raw=ta.value;
-    var lines=raw.split("\n").map(function(l){return l.trim();}).filter(Boolean);
-    var existingNames=new Set(STATE.people.map(function(p){return p.name.toLowerCase();}));
-    var preview=lines.map(function(name){return {name:name,dup:existingNames.has(name.toLowerCase())};});
+  function refresh(){
+    var lines=ta.value.split("\n").map(function(l){return l.trim();}).filter(Boolean);
+    var existing=new Set(S.people.map(function(p){return p.name.toLowerCase();}));
+    var preview=lines.map(function(n){return{name:n,dup:existing.has(n.toLowerCase())};});
     var newOnes=preview.filter(function(p){return !p.dup;});
-
     previewDiv.innerHTML="";
-    if (preview.length) {
-      var lh=div({fontSize:"11px",color:C.textMid,fontWeight:"700",letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:"10px",marginTop:"8px"});
-      lh.textContent=newOnes.length+" new · "+(preview.length-newOnes.length)+" already exist";
-      previewDiv.appendChild(lh);
+    if(preview.length){
+      var lh2=div({fontSize:"11px",color:C.textM,fontWeight:"700",letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:"8px",marginTop:"4px"});
+      lh2.textContent=newOnes.length+" new · "+(preview.length-newOnes.length)+" already exist";
+      previewDiv.appendChild(lh2);
       var pg=div({display:"grid",gap:"6px"});
       preview.forEach(function(p){
-        var row=div({display:"flex",alignItems:"center",gap:"10px",padding:"8px 12px",borderRadius:"8px",background:p.dup?"#f8f4ee":C.stubBg,border:"1px solid "+(p.dup?C.border:C.stubBorder),opacity:p.dup?0.55:1});
-        row.appendChild(avatarEl(p.name,26,false,!p.dup));
-        var nm=span({fontSize:"13px",flex:"1",color:p.dup?C.textLight:C.text},p.name);
-        var badge=span({fontSize:"10px",borderRadius:"5px",padding:"2px 6px",background:p.dup?C.border:C.stubBorder,color:p.dup?C.textLight:"#7a9a40"},p.dup?"exists":"new");
-        row.appendChild(nm); row.appendChild(badge);
-        pg.appendChild(row);
+        var r=div({display:"flex",alignItems:"center",gap:"10px",padding:"8px 12px",borderRadius:"8px",background:p.dup?"#f8f4ee":C.stBg,border:"1px solid "+(p.dup?C.border:C.stB),opacity:p.dup?"0.55":"1"});
+        r.appendChild(avatar(p.name,26,false,!p.dup));
+        var pn2=span({fontSize:"13px",flex:"1",color:p.dup?C.textL:C.text},p.name);
+        var badge=span({fontSize:"10px",borderRadius:"5px",padding:"2px 6px",background:p.dup?C.border:C.stB,color:p.dup?C.textL:"#7a9a40"},p.dup?"exists":"new");
+        r.appendChild(pn2);r.appendChild(badge);pg.appendChild(r);
       });
       previewDiv.appendChild(pg);
     }
-
-    // Update button
     addBtn.textContent="⚡ Add "+newOnes.length+" Name"+(newOnes.length!==1?"s":"");
     addBtn.disabled=newOnes.length===0;
-    addBtn.style.opacity=newOnes.length===0?0.45:1;
+    addBtn.style.opacity=newOnes.length===0?"0.45":"1";
     addBtn.onclick=newOnes.length===0?null:function(){
       var stubs=newOnes.map(function(item){return Object.assign(emptyPerson(lineageId),{name:item.name,stub:true});});
-      STATE.people=STATE.people.concat(stubs);
-      mirrorSave(STATE.lineages,STATE.people);
-      showToast("Saving "+stubs.length+" name"+(stubs.length>1?"s":"")+"…");
-      // Save all stubs to sheet
-      var promises=stubs.map(function(stub){return API.savePerson(stub);});
-      Promise.all(promises).then(function(){
-        showToast(stubs.length+" name"+(stubs.length>1?"s":"")+" added");
-      }).catch(function(e){ showToast("Some saves failed: "+e.message,true); });
+      S.people=S.people.concat(stubs);
+      mSave(S.lineages,S.people);
       nav("lineage",{lineageId:lineageId});
+      Promise.all(stubs.map(function(st2){return API.savePerson(st2);}))
+        .then(function(){toast(stubs.length+" name"+(stubs.length>1?"s":"")+" saved");})
+        .catch(function(e){toast("Some saves failed: "+e.message,true);});
     };
   }
-
-  ta.addEventListener("input",updatePreview);
-  updatePreview();
-  s.appendChild(body);
+  ta.addEventListener("input",refresh);refresh();
   return s;
 }
 
-// ── Add Family ────────────────────────────────────────────────────────────────
-function renderAddFamily() {
-  var lineageId=STATE.ctx.lineageId;
-  var lineage=STATE.lineages.find(function(l){return l.id===lineageId;});
-  if (!lineage) { nav("home"); return renderHome(); }
+// ADD FAMILY
+function renderAddFamily(){
+  var lineageId=S.ctx.lineageId;
+  var lineage=S.lineages.find(function(l){return l.id===lineageId;});
+  if(!lineage){nav("home");return renderHome();}
 
   var head=emptyPerson(lineageId);
-  var spouseMode="none";
-  var spouseId="";
+  var spouseMode="none",spouseId="";
   var newSpouse=emptyPerson(lineageId);
   var children=[];
 
-  var s=shell([topBar("Add Family Unit",btn("← Back",function(){nav("lineage",{lineageId:lineageId});},"ghost",true))]);
-  var body=div({padding:"20px 20px 40px"});
+  var s=shell(); s.appendChild(topBar("Add Family Unit",btn("← Back",function(){nav("lineage",{lineageId:lineageId});},"ghost",true)));
+  var body=div({padding:"20px 20px 40px"}); s.appendChild(body);
 
-  function rebuild() {
+  function rebuild(){
     body.innerHTML="";
-    body.appendChild(secLbl("Head of Family"));
-    body.appendChild(inp("Full Name *",head.name,function(v){head.name=v;},{placeholder:"e.g. Suresh Pathak"}));
-    body.appendChild(personPickerEl("Father",head.fatherId,function(v){head.fatherId=v;rebuild();},[head.id]));
-    body.appendChild(personPickerEl("Mother",head.motherId,function(v){head.motherId=v;rebuild();},[head.id]));
-    var twoCol=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"12px"});
-    twoCol.appendChild(inp("Phone",head.phone,function(v){head.phone=v;},{placeholder:"+91 98…"}));
-    twoCol.appendChild(inp("City",head.city,function(v){head.city=v;},{placeholder:"Mumbai"}));
-    body.appendChild(twoCol);
-    body.appendChild(inp("Email",head.email,function(v){head.email=v;}));
-    body.appendChild(inp("Address",head.address,function(v){head.address=v;}));
-    body.appendChild(inp("Extra Address",head.extraAddress,function(v){head.extraAddress=v;}));
-    var twoCol2=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"12px"});
-    twoCol2.appendChild(inp("Designation",head.designation,function(v){head.designation=v;}));
-    twoCol2.appendChild(inp("Company",head.company,function(v){head.company=v;}));
-    body.appendChild(twoCol2);
-    body.appendChild(inp("Work Email",head.workEmail,function(v){head.workEmail=v;}));
-    body.appendChild(inp("About",head.about,function(v){head.about=v;},{multiline:true,placeholder:"A few words…"}));
+    body.appendChild(secLabel("Head of Family"));
+    body.appendChild(inpEl("Full Name *",head.name,function(v){head.name=v;},false,"e.g. Suresh Pathak"));
+    body.appendChild(picker("Father",head.fatherId,function(v){head.fatherId=v;rebuild();},[head.id]));
+    body.appendChild(picker("Mother",head.motherId,function(v){head.motherId=v;rebuild();},[head.id]));
+    var r1=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"12px"});
+    r1.appendChild(inpEl("Phone",head.phone,function(v){head.phone=v;},false,"+91 98…"));
+    r1.appendChild(inpEl("City",head.city,function(v){head.city=v;},false,"Mumbai"));
+    body.appendChild(r1);
+    body.appendChild(inpEl("Email",head.email,function(v){head.email=v;}));
+    body.appendChild(inpEl("Address",head.address,function(v){head.address=v;}));
+    body.appendChild(inpEl("Extra Address",head.extraAddress,function(v){head.extraAddress=v;}));
+    var r2=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"12px"});
+    r2.appendChild(inpEl("Designation",head.designation,function(v){head.designation=v;}));
+    r2.appendChild(inpEl("Company",head.company,function(v){head.company=v;}));
+    body.appendChild(r2);
+    body.appendChild(inpEl("Work Email",head.workEmail,function(v){head.workEmail=v;}));
+    body.appendChild(inpEl("About",head.about,function(v){head.about=v;},true,"A few words…",3));
 
-    body.appendChild(divider());
-    body.appendChild(secLbl("Spouse"));
-    var modeBtns=div({display:"flex",gap:"8px",marginBottom:"12px"});
+    body.appendChild(hr());body.appendChild(secLabel("Spouse"));
+    var sm=div({display:"flex",gap:"8px",marginBottom:"12px"});
     ["none","existing","new"].forEach(function(m){
-      var b=btn(m==="none"?"None":m==="existing"?"Link existing":"Add new",function(){spouseMode=m;rebuild();},spouseMode===m?"primary":"ghost",true);
-      modeBtns.appendChild(b);
+      sm.appendChild(btn(m==="none"?"None":m==="existing"?"Link existing":"Add new",function(){spouseMode=m;rebuild();},spouseMode===m?"primary":"ghost",true));
     });
-    body.appendChild(modeBtns);
-    if (spouseMode==="existing") body.appendChild(personPickerEl(null,spouseId,function(v){spouseId=v;rebuild();},[head.id]));
-    if (spouseMode==="new") {
-      body.appendChild(inp("Spouse Name *",newSpouse.name,function(v){newSpouse.name=v;}));
-      var sc=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"12px"});
-      sc.appendChild(inp("Phone",newSpouse.phone,function(v){newSpouse.phone=v;}));
-      sc.appendChild(inp("City",newSpouse.city,function(v){newSpouse.city=v;}));
-      body.appendChild(sc);
-      body.appendChild(inp("Email",newSpouse.email,function(v){newSpouse.email=v;}));
-      body.appendChild(inp("About",newSpouse.about,function(v){newSpouse.about=v;},{multiline:true}));
+    body.appendChild(sm);
+    if(spouseMode==="existing")body.appendChild(picker(null,spouseId,function(v){spouseId=v;rebuild();},[head.id]));
+    if(spouseMode==="new"){
+      body.appendChild(inpEl("Spouse Name *",newSpouse.name,function(v){newSpouse.name=v;}));
+      var rs=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"12px"});
+      rs.appendChild(inpEl("Phone",newSpouse.phone,function(v){newSpouse.phone=v;}));
+      rs.appendChild(inpEl("City",newSpouse.city,function(v){newSpouse.city=v;}));
+      body.appendChild(rs);
+      body.appendChild(inpEl("Email",newSpouse.email,function(v){newSpouse.email=v;}));
+      body.appendChild(inpEl("About",newSpouse.about,function(v){newSpouse.about=v;},true,"",3));
     }
 
-    body.appendChild(divider());
-    body.appendChild(secLbl("Children"));
+    body.appendChild(hr());body.appendChild(secLabel("Children"));
     children.forEach(function(ch,i){
-      var chBox=div({background:C.amberPale,borderRadius:"10px",padding:"12px",marginBottom:"10px",border:"1px solid "+C.amberLight});
-      var chTop=div({display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"8px"});
-      var chLbl=div({fontSize:"12px",fontWeight:"600",color:C.textMid}); chLbl.textContent="Child "+(i+1);
-      var chBtns=div({display:"flex",gap:"6px"});
-      ["existing","new"].forEach(function(m){
-        var b=btn(m==="existing"?"Link":"New",function(){ch.mode=m;rebuild();},ch.mode===m?"secondary":"ghost",true);
-        chBtns.appendChild(b);
-      });
-      var xb=btn("✕",function(){children.splice(i,1);rebuild();},"ghost",true);
-      chBtns.appendChild(xb);
-      chTop.appendChild(chLbl); chTop.appendChild(chBtns);
-      chBox.appendChild(chTop);
-      if (ch.mode==="existing") {
-        chBox.appendChild(personPickerEl(null,ch.id,function(v){ch.id=v;rebuild();},[head.id]));
-      } else {
-        chBox.appendChild(inp("Name",ch.person.name,function(v){ch.person.name=v;}));
-        var cc=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"10px"});
-        cc.appendChild(inp("Phone",ch.person.phone,function(v){ch.person.phone=v;}));
-        cc.appendChild(inp("City",ch.person.city,function(v){ch.person.city=v;}));
-        chBox.appendChild(cc);
+      var cb=div({background:C.amberP,borderRadius:"10px",padding:"12px",marginBottom:"10px",border:"1px solid "+C.amberL});
+      var ct=div({display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"8px"});
+      var cl=div({fontSize:"12px",fontWeight:"600",color:C.textM});cl.textContent="Child "+(i+1);
+      var cr=div({display:"flex",gap:"6px"});
+      ["existing","new"].forEach(function(m){cr.appendChild(btn(m==="existing"?"Link":"New",function(){ch.mode=m;rebuild();},ch.mode===m?"secondary":"ghost",true));});
+      cr.appendChild(btn("✕",function(){children.splice(i,1);rebuild();},"ghost",true));
+      ct.appendChild(cl);ct.appendChild(cr);cb.appendChild(ct);
+      if(ch.mode==="existing")cb.appendChild(picker(null,ch.id,function(v){ch.id=v;rebuild();},[head.id]));
+      else{
+        cb.appendChild(inpEl("Name",ch.person.name,function(v){ch.person.name=v;}));
+        var cc2=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"10px"});
+        cc2.appendChild(inpEl("Phone",ch.person.phone,function(v){ch.person.phone=v;}));
+        cc2.appendChild(inpEl("City",ch.person.city,function(v){ch.person.city=v;}));
+        cb.appendChild(cc2);
       }
-      body.appendChild(chBox);
+      body.appendChild(cb);
     });
-    var acb=btn("+ Add Child",function(){children.push({mode:"existing",id:"",person:emptyPerson(lineageId)});rebuild();},"secondary",false,false);
-    acb.style.width="100%"; acb.style.marginBottom="20px";
-    body.appendChild(acb);
-    body.appendChild(divider());
+    var acb2=btn("+ Add Child",function(){children.push({mode:"existing",id:"",person:emptyPerson(lineageId)});rebuild();},"secondary",false,false);
+    acb2.style.width="100%";acb2.style.marginBottom="20px";body.appendChild(acb2);
+    body.appendChild(hr());
 
-    var saveBtn=btn("💾 Save Family",function(){
-      if (!head.name.trim()) { showToast("Head person name required",true); return; }
-      var pool=STATE.people.slice();
+    var saveBtn2=btn("💾 Save Family",function(){
+      if(!head.name.trim()){toast("Head person name required",true);return;}
+      var pool=S.people.slice();
       var headId=head.id;
-      var resolvedSpouseId="";
+      var rspId="";
 
-      // Resolve spouse
-      if (spouseMode==="existing"&&spouseId) {
-        resolvedSpouseId=spouseId;
-      } else if (spouseMode==="new"&&newSpouse.name.trim()) {
-        var existStub=pool.find(function(p){return p.stub&&p.name.toLowerCase()===newSpouse.name.toLowerCase();});
-        if (existStub) {
-          resolvedSpouseId=existStub.id;
-          pool=pool.map(function(p){return p.id===existStub.id?Object.assign({},p,newSpouse,{id:existStub.id,stub:false,spouseId:headId}):p;});
-        } else {
-          var sp=Object.assign({},newSpouse,{stub:false,spouseId:headId});
-          pool.push(sp); resolvedSpouseId=sp.id;
-        }
+      if(spouseMode==="existing"&&spouseId){
+        rspId=spouseId;
+      } else if(spouseMode==="new"&&newSpouse.name.trim()){
+        var es=pool.find(function(p){return p.stub&&p.name.toLowerCase()===newSpouse.name.toLowerCase();});
+        if(es){rspId=es.id;pool=pool.map(function(p){return p.id===es.id?Object.assign({},p,newSpouse,{id:es.id,stub:false,spouseId:headId}):p;});}
+        else{var sp3=Object.assign({},newSpouse,{stub:false,spouseId:headId});pool.push(sp3);rspId=sp3.id;}
       }
 
-      // Resolve children
       var childIds=[];
-      children.forEach(function(ch){
-        if (ch.mode==="existing"&&ch.id) {
-          childIds.push(ch.id);
-          pool=pool.map(function(p){return p.id===ch.id?Object.assign({},p,{fatherId:headId,motherId:resolvedSpouseId||p.motherId,stub:false}):p;});
-        } else if (ch.mode==="new"&&ch.person.name.trim()) {
-          var es=pool.find(function(p){return p.stub&&p.name.toLowerCase()===ch.person.name.toLowerCase();});
-          if (es) {
-            pool=pool.map(function(p){return p.id===es.id?Object.assign({},p,{fatherId:headId,motherId:resolvedSpouseId,stub:false}):p;});
-            childIds.push(es.id);
-          } else {
-            var cp=Object.assign({},ch.person,{fatherId:headId,motherId:resolvedSpouseId,stub:false});
-            pool.push(cp); childIds.push(cp.id);
-          }
+      children.forEach(function(ch2){
+        if(ch2.mode==="existing"&&ch2.id){
+          childIds.push(ch2.id);
+          pool=pool.map(function(p){return p.id===ch2.id?Object.assign({},p,{fatherId:headId,motherId:rspId||p.motherId,stub:false}):p;});
+        } else if(ch2.mode==="new"&&ch2.person.name.trim()){
+          var es2=pool.find(function(p){return p.stub&&p.name.toLowerCase()===ch2.person.name.toLowerCase();});
+          if(es2){pool=pool.map(function(p){return p.id===es2.id?Object.assign({},p,{fatherId:headId,motherId:rspId,stub:false}):p;});childIds.push(es2.id);}
+          else{var cp2=Object.assign({},ch2.person,{fatherId:headId,motherId:rspId,stub:false});pool.push(cp2);childIds.push(cp2.id);}
         }
       });
 
-      // Head
-      var headData=Object.assign({},head,{spouseId:resolvedSpouseId,childrenIds:childIds,stub:false});
-      var existHead=pool.find(function(p){return p.stub&&p.name.toLowerCase()===head.name.toLowerCase();});
-      if (existHead) {
-        pool=pool.map(function(p){return p.id===existHead.id?Object.assign({},p,headData,{id:existHead.id}):p;});
-      } else {
-        pool.push(headData);
-      }
+      var headData=Object.assign({},head,{spouseId:rspId,childrenIds:childIds,stub:false});
+      var exH=pool.find(function(p){return p.stub&&p.name.toLowerCase()===head.name.toLowerCase();});
+      if(exH)pool=pool.map(function(p){return p.id===exH.id?Object.assign({},p,headData,{id:exH.id}):p;});
+      else pool.push(headData);
 
       var synced=syncLinks(pool);
-      STATE.people=synced;
-      mirrorSave(STATE.lineages,STATE.people);
+      S.people=synced;
+      mSave(S.lineages,S.people);
+      nav("lineage",{lineageId:lineageId}); // navigate first
 
-      // Save all touched people to sheet
-      showToast("Saving…");
-      var toSave=[headData];
-      if (resolvedSpouseId) { var sp2=synced.find(function(p){return p.id===resolvedSpouseId;}); if(sp2)toSave.push(sp2); }
-      childIds.forEach(function(cid){ var cp2=synced.find(function(p){return p.id===cid;}); if(cp2)toSave.push(cp2); });
-      // dedupe
-      var saved=new Set();
-      var unique=toSave.filter(function(p){ if(saved.has(p.id))return false; saved.add(p.id); return true; });
+      var toSave=[synced.find(function(p){return p.id===(exH?exH.id:headData.id);})||headData];
+      if(rspId){var sp4=synced.find(function(p){return p.id===rspId;});if(sp4)toSave.push(sp4);}
+      childIds.forEach(function(cid){var cp3=synced.find(function(p){return p.id===cid;});if(cp3)toSave.push(cp3);});
+      var seen=new Set();
+      var unique=toSave.filter(function(p){if(!p||seen.has(p.id))return false;seen.add(p.id);return true;});
       Promise.all(unique.map(function(p){return API.savePerson(p);}))
-        .then(function(){ showToast(headData.name+"'s family saved"); })
-        .catch(function(e){ showToast("Some saves failed: "+e.message,true); });
-
-      nav("lineage",{lineageId:lineageId});
+        .then(function(){toast("Family saved to sheet");})
+        .catch(function(e){toast("Sheet save failed: "+e.message,true);});
     },"primary",false,false);
-    saveBtn.style.width="100%";
-    body.appendChild(saveBtn);
+    saveBtn2.style.width="100%";body.appendChild(saveBtn2);
   }
-
   rebuild();
-  s.appendChild(body);
   return s;
 }
 
-// ── Person Profile ────────────────────────────────────────────────────────────
-function renderPerson() {
-  var personId=STATE.ctx.personId;
-  var person=STATE.people.find(function(p){return p.id===personId;});
-  if (!person) { nav("home"); return renderHome(); }
+// PERSON PROFILE
+function renderPerson(){
+  var personId=S.ctx.personId;
+  var person=S.people.find(function(p){return p.id===personId;});
+  if(!person){nav("home");return renderHome();}
+  var lineage=S.lineages.find(function(l){return l.id===person.lineageId;});
+  var father=S.people.find(function(p){return p.id===person.fatherId;});
+  var mother=S.people.find(function(p){return p.id===person.motherId;});
+  var spouse=S.people.find(function(p){return p.id===person.spouseId;});
+  var kids=S.people.filter(function(p){return(person.childrenIds||[]).indexOf(p.id)>=0;});
 
-  var lineage=STATE.lineages.find(function(l){return l.id===person.lineageId;});
-  var father=STATE.people.find(function(p){return p.id===person.fatherId;});
-  var mother=STATE.people.find(function(p){return p.id===person.motherId;});
-  var spouse=STATE.people.find(function(p){return p.id===person.spouseId;});
-  var kids=STATE.people.filter(function(p){return (person.childrenIds||[]).indexOf(p.id)>=0;});
-
-  var rightBtns=div({display:"flex",gap:"6px"});
-  rightBtns.appendChild(btn("Edit",function(){nav("editPerson",{personId:personId});},"primary",true));
-  rightBtns.appendChild(btn("Delete",function(){
-    var overlay=confirmDialog("Delete "+person.name+"? All links will be removed.",function(){
-      var newPeople=removePerson(STATE.people,personId);
-      var synced=syncLinks(newPeople);
-      STATE.people=synced;
-      mirrorSave(STATE.lineages,STATE.people);
-      API.deletePerson(personId)
-        .then(function(){ showToast(person.name+" deleted"); })
-        .catch(function(e){ showToast("Delete failed on server: "+e.message,true); });
-      // Also update all affected people on sheet
-      var affected=synced.filter(function(p){
-        return p.spouseId===personId||p.fatherId===personId||p.motherId===personId||(p.childrenIds||[]).indexOf(personId)>=0;
-      });
-      affected.forEach(function(p){ API.savePerson(p); });
+  var rb3=div({display:"flex",gap:"6px"});
+  rb3.appendChild(btn("Edit",function(){nav("editPerson",{personId:personId});},"primary",true));
+  rb3.appendChild(btn("Delete",function(){
+    var ov2=confirmDlg("Delete "+person.name+"? All links will be removed.",function(){
+      var np=syncLinks(removePerson(S.people,personId));
+      S.people=np; mSave(S.lineages,S.people);
       nav("lineage",{lineageId:person.lineageId});
-    },null);
-    document.body.appendChild(overlay);
+      API.deletePerson(personId).catch(function(e){toast("Sheet delete failed: "+e.message,true);});
+      var aff=np.filter(function(p){return p.spouseId===personId||p.fatherId===personId||p.motherId===personId||(p.childrenIds||[]).indexOf(personId)>=0;});
+      aff.forEach(function(p){API.savePerson(p);});
+      toast(person.name+" deleted");
+    });
+    document.body.appendChild(ov2);
   },"danger",true));
 
-  var s=shell([topBar("Profile",btn("← Back",function(){nav("lineage",{lineageId:person.lineageId});},"ghost",true),rightBtns)]);
-  var body=div({padding:"20px 20px 40px"});
+  var s=shell(); s.appendChild(topBar("Profile",btn("← Back",function(){nav("lineage",{lineageId:person.lineageId});},"ghost",true),rb3));
+  var body=div({padding:"20px 20px 40px"}); s.appendChild(body);
 
-  // Header
   var hdr=div({display:"flex",gap:"14px",alignItems:"center",marginBottom:"22px"});
-  hdr.appendChild(avatarEl(person.name,60,person.deceased,false));
+  hdr.appendChild(avatar(person.name,60,person.deceased,false));
   var hinfo=div({});
-  var hnm=div({fontSize:"20px",fontWeight:"700",color:person.deceased?C.textMid:C.text});
+  var hnm=div({fontSize:"20px",fontWeight:"700",color:person.deceased?C.textM:C.text});
   hnm.textContent=person.name+(person.deceased?" †":"");
   hinfo.appendChild(hnm);
-  if (lineage){var lin=div({fontSize:"13px",color:C.amber,fontWeight:"500",marginTop:"2px"});lin.textContent=lineage.name+" Lineage";hinfo.appendChild(lin);}
-  if (person.deceased){var db=div({fontSize:"12px",color:C.textLight,marginTop:"4px",background:"#f0ece6",borderRadius:"6px",padding:"2px 8px",display:"inline-block"});db.textContent="Deceased";hinfo.appendChild(db);}
-  hdr.appendChild(hinfo);
-  body.appendChild(hdr);
+  if(lineage){var lin=div({fontSize:"13px",color:C.amber,fontWeight:"500",marginTop:"2px"});lin.textContent=lineage.name+" Lineage";hinfo.appendChild(lin);}
+  if(person.deceased){var db=div({fontSize:"12px",color:C.textL,marginTop:"4px",background:"#f0ece6",borderRadius:"6px",padding:"2px 8px",display:"inline-block"});db.textContent="Deceased";hinfo.appendChild(db);}
+  hdr.appendChild(hinfo);body.appendChild(hdr);
 
-  // Family links
-  var familyLinks=[{label:"Father",p:father},{label:"Mother",p:mother},{label:"Spouse",p:spouse}].filter(function(x){return x.p;});
-  kids.forEach(function(k){familyLinks.push({label:"Child",p:k});});
-  if (familyLinks.length) {
-    body.appendChild(secLbl("Family"));
+  var flinks=[{l:"Father",p:father},{l:"Mother",p:mother},{l:"Spouse",p:spouse}].filter(function(x){return x.p;});
+  kids.forEach(function(k){flinks.push({l:"Child",p:k});});
+  if(flinks.length){
+    body.appendChild(secLabel("Family"));
     var fg=div({display:"grid",gap:"7px",marginBottom:"20px"});
-    familyLinks.forEach(function(x){
-      var row=div({display:"flex",alignItems:"center",gap:"10px",background:C.card,borderRadius:"9px",padding:"9px 12px",cursor:"pointer",boxShadow:C.shadow});
-      var lbl=div({fontSize:"10px",color:C.textLight,width:"40px",flexShrink:"0",textTransform:"uppercase",fontWeight:"600",letterSpacing:"0.05em"});lbl.textContent=x.label;
-      row.appendChild(lbl);
-      row.appendChild(avatarEl(x.p.name,26,x.p.deceased,x.p.stub));
-      var nm=div({fontSize:"13px",fontWeight:"500",color:C.text,flex:"1"});nm.textContent=x.p.name+(x.p.deceased?" †":"");
-      row.appendChild(nm);
-      var arr=div({color:C.textLight});arr.textContent="›";
-      row.appendChild(arr);
+    flinks.forEach(function(x){
+      var row=div({display:"flex",alignItems:"center",gap:"10px",background:C.card,borderRadius:"9px",padding:"9px 12px",cursor:"pointer",boxShadow:C.sh});
+      var lbl3=div({fontSize:"10px",color:C.textL,width:"40px",flexShrink:"0",textTransform:"uppercase",fontWeight:"600",letterSpacing:"0.05em"});lbl3.textContent=x.l;
+      row.appendChild(lbl3);
+      row.appendChild(avatar(x.p.name,26,x.p.deceased,x.p.stub));
+      var fn2=div({fontSize:"13px",fontWeight:"500",color:C.text,flex:"1"});fn2.textContent=x.p.name+(x.p.deceased?" †":"");
+      row.appendChild(fn2);
+      var arr=div({color:C.textL});arr.textContent="›";row.appendChild(arr);
       row.addEventListener("click",function(){nav(x.p.stub?"editPerson":"person",{personId:x.p.id});});
       fg.appendChild(row);
     });
@@ -1174,235 +895,203 @@ function renderPerson() {
   }
 
   function field(label,value){
-    if(!value) return;
+    if(!value)return;
     var d=div({marginBottom:"12px"});
-    var l=div({fontSize:"11px",color:C.textLight,fontWeight:"600",letterSpacing:"0.07em",textTransform:"uppercase",marginBottom:"3px"});l.textContent=label;
+    var l=div({fontSize:"11px",color:C.textL,fontWeight:"600",letterSpacing:"0.07em",textTransform:"uppercase",marginBottom:"3px"});l.textContent=label;
     var v=div({fontSize:"14px",color:C.text});v.textContent=value;
-    d.appendChild(l); d.appendChild(v);
-    body.appendChild(d);
+    d.appendChild(l);d.appendChild(v);body.appendChild(d);
   }
-
-  body.appendChild(secLbl("Contact"));
-  field("Phone",person.phone); field("Email",person.email); field("City",person.city);
-  field("Address",person.address); field("Extra Address",person.extraAddress);
-
-  if (person.designation||person.company||person.workEmail) {
-    body.appendChild(secLbl("Work"));
-    field("Designation",person.designation); field("Company",person.company); field("Work Email",person.workEmail);
+  body.appendChild(secLabel("Contact"));
+  field("Phone",person.phone);field("Email",person.email);field("City",person.city);
+  field("Address",person.address);field("Extra Address",person.extraAddress);
+  if(person.designation||person.company||person.workEmail){
+    body.appendChild(secLabel("Work"));
+    field("Designation",person.designation);field("Company",person.company);field("Work Email",person.workEmail);
   }
-  if (person.about) {
-    body.appendChild(secLbl("About"));
-    var ab=div({fontSize:"14px",color:C.text,lineHeight:"1.65",background:C.amberPale,borderRadius:"10px",padding:"14px",border:"1px solid "+C.amberLight});
-    ab.textContent=person.about;
-    body.appendChild(ab);
+  if(person.about){
+    body.appendChild(secLabel("About"));
+    var ab=div({fontSize:"14px",color:C.text,lineHeight:"1.65",background:C.amberP,borderRadius:"10px",padding:"14px",border:"1px solid "+C.amberL});
+    ab.textContent=person.about;body.appendChild(ab);
   }
-  if (person.createdAt) {
-    var crd=div({fontSize:"11px",color:C.textLight,marginTop:"20px"});
-    crd.textContent="Added: "+person.createdAt;
-    body.appendChild(crd);
-  }
-  s.appendChild(body);
+  if(person.createdAt){var crd=div({fontSize:"11px",color:C.textL,marginTop:"20px"});crd.textContent="Added: "+person.createdAt;body.appendChild(crd);}
   return s;
 }
 
-// ── Edit Person ───────────────────────────────────────────────────────────────
-function renderEditPerson() {
-  var personId=STATE.ctx.personId;
-  var orig=STATE.people.find(function(p){return p.id===personId;});
-  if (!orig) { nav("home"); return renderHome(); }
-
+// EDIT PERSON
+function renderEditPerson(){
+  var personId=S.ctx.personId;
+  var orig=S.people.find(function(p){return p.id===personId;});
+  if(!orig){nav("home");return renderHome();}
   var form=Object.assign({},orig,{childrenIds:(orig.childrenIds||[]).slice()});
 
-  var s=shell([topBar(
-    form.stub?"Fill in — "+form.name:"Edit Person",
-    btn("← Cancel",function(){nav(form.stub?"lineage":"person",{lineageId:form.lineageId,personId:personId});},"ghost",true),
-    btn("Delete",function(){
-      var overlay=confirmDialog("Delete "+form.name+"?",function(){
-        var newPeople=removePerson(STATE.people,personId);
-        var synced=syncLinks(newPeople);
-        STATE.people=synced;
-        mirrorSave(STATE.lineages,STATE.people);
-        API.deletePerson(personId).catch(function(e){ showToast("Delete failed: "+e.message,true); });
-        showToast(form.name+" deleted");
-        nav("lineage",{lineageId:form.lineageId});
-      },null);
-      document.body.appendChild(overlay);
-    },"danger",true)
-  )]);
-  var body=div({padding:"20px 20px 40px"});
+  var rb4=div({display:"flex",gap:"6px"});
+  rb4.appendChild(btn("Delete",function(){
+    var ov3=confirmDlg("Delete "+form.name+"?",function(){
+      var np2=syncLinks(removePerson(S.people,personId));
+      S.people=np2; mSave(S.lineages,S.people);
+      nav("lineage",{lineageId:form.lineageId});
+      API.deletePerson(personId).catch(function(e){toast("Sheet delete failed: "+e.message,true);});
+      toast(form.name+" deleted");
+    });
+    document.body.appendChild(ov3);
+  },"danger",true));
 
-  function rebuild() {
+  var s=shell(); s.appendChild(topBar(form.stub?"Fill in — "+form.name:"Edit Person",btn("← Cancel",function(){nav(form.stub?"lineage":"person",{lineageId:form.lineageId,personId:personId});},"ghost",true),rb4));
+  var body=div({padding:"20px 20px 40px"}); s.appendChild(body);
+
+  function rebuild2(){
     body.innerHTML="";
-    if (form.stub) {
-      var tip=div({background:C.stubBg,border:"1px solid "+C.stubBorder,borderRadius:"10px",padding:"10px 14px",marginBottom:"14px",fontSize:"13px",color:"#5a7a30"});
-      tip.textContent="Stub — save to promote to full profile.";
-      body.appendChild(tip);
-    }
-    body.appendChild(inp("Full Name *",form.name,function(v){form.name=v;}));
-    body.appendChild(personPickerEl("Father",form.fatherId,function(v){form.fatherId=v;rebuild();},[form.id]));
-    body.appendChild(personPickerEl("Mother",form.motherId,function(v){form.motherId=v;rebuild();},[form.id]));
-    body.appendChild(personPickerEl("Spouse",form.spouseId,function(v){form.spouseId=v;rebuild();},[form.id]));
+    if(form.stub){var tip2=div({background:C.stBg,border:"1px solid "+C.stB,borderRadius:"10px",padding:"10px 14px",marginBottom:"14px",fontSize:"13px",color:"#5a7a30"});tip2.textContent="Stub — save to become a full profile.";body.appendChild(tip2);}
+    body.appendChild(inpEl("Full Name *",form.name,function(v){form.name=v;}));
+    body.appendChild(picker("Father",form.fatherId,function(v){form.fatherId=v;rebuild2();},[form.id]));
+    body.appendChild(picker("Mother",form.motherId,function(v){form.motherId=v;rebuild2();},[form.id]));
+    body.appendChild(picker("Spouse",form.spouseId,function(v){form.spouseId=v;rebuild2();},[form.id]));
 
-    // Children
-    var chlbl=div({fontSize:"11px",color:C.textMid,fontWeight:"600",letterSpacing:"0.07em",textTransform:"uppercase",marginBottom:"8px"});
-    chlbl.textContent="CHILDREN";
-    body.appendChild(chlbl);
+    var clbl=div({fontSize:"11px",color:C.textM,fontWeight:"600",letterSpacing:"0.07em",textTransform:"uppercase",marginBottom:"8px"});clbl.textContent="CHILDREN";body.appendChild(clbl);
     (form.childrenIds||[]).forEach(function(cid){
-      var child=STATE.people.find(function(p){return p.id===cid;}); if(!child) return;
-      var crow=div({display:"flex",alignItems:"center",gap:"10px",marginBottom:"7px",background:C.amberPale,borderRadius:"8px",padding:"7px 11px"});
-      crow.appendChild(avatarEl(child.name,24,child.deceased,child.stub));
-      var cn=span({fontSize:"13px",flex:"1"},child.name);
-      crow.appendChild(cn);
-      var xb=el("button",{style:{background:"none",border:"none",cursor:"pointer",color:C.textLight,fontSize:"16px"}});
-      xb.textContent="✕";
-      xb.addEventListener("click",function(){form.childrenIds=form.childrenIds.filter(function(id){return id!==cid;});rebuild();});
-      crow.appendChild(xb);
-      body.appendChild(crow);
+      var child=S.people.find(function(p){return p.id===cid;}); if(!child)return;
+      var crow2=div({display:"flex",alignItems:"center",gap:"10px",marginBottom:"7px",background:C.amberP,borderRadius:"8px",padding:"7px 11px"});
+      crow2.appendChild(avatar(child.name,24,child.deceased,child.stub));
+      var cn=span({fontSize:"13px",flex:"1"},child.name);crow2.appendChild(cn);
+      var xb2=mk("button"); css(xb2,{background:"none",border:"none",cursor:"pointer",color:C.textL,fontSize:"16px"});
+      xb2.textContent="✕";
+      xb2.addEventListener("click",function(){form.childrenIds=form.childrenIds.filter(function(id){return id!==cid;});rebuild2();});
+      crow2.appendChild(xb2);body.appendChild(crow2);
     });
-    body.appendChild(personPickerEl(null,"",function(v){
-      if(v&&form.childrenIds.indexOf(v)<0){form.childrenIds.push(v);rebuild();}
-    },[form.id].concat(form.childrenIds||[])));
+    body.appendChild(picker(null,"",function(v){if(v&&form.childrenIds.indexOf(v)<0){form.childrenIds.push(v);rebuild2();}},[form.id].concat(form.childrenIds||[])));
 
-    var tc=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"12px"});
-    tc.appendChild(inp("Phone",form.phone,function(v){form.phone=v;}));
-    tc.appendChild(inp("City",form.city,function(v){form.city=v;}));
-    body.appendChild(tc);
-    body.appendChild(inp("Email",form.email,function(v){form.email=v;}));
-    body.appendChild(inp("Address",form.address,function(v){form.address=v;}));
-    body.appendChild(inp("Extra Address",form.extraAddress,function(v){form.extraAddress=v;}));
-    var tc2=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"12px"});
-    tc2.appendChild(inp("Designation",form.designation,function(v){form.designation=v;}));
-    tc2.appendChild(inp("Company",form.company,function(v){form.company=v;}));
-    body.appendChild(tc2);
-    body.appendChild(inp("Work Email",form.workEmail,function(v){form.workEmail=v;}));
-    body.appendChild(inp("About",form.about,function(v){form.about=v;},{multiline:true}));
+    var r3=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"12px"});
+    r3.appendChild(inpEl("Phone",form.phone,function(v){form.phone=v;}));
+    r3.appendChild(inpEl("City",form.city,function(v){form.city=v;}));
+    body.appendChild(r3);
+    body.appendChild(inpEl("Email",form.email,function(v){form.email=v;}));
+    body.appendChild(inpEl("Address",form.address,function(v){form.address=v;}));
+    body.appendChild(inpEl("Extra Address",form.extraAddress,function(v){form.extraAddress=v;}));
+    var r4=div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"12px"});
+    r4.appendChild(inpEl("Designation",form.designation,function(v){form.designation=v;}));
+    r4.appendChild(inpEl("Company",form.company,function(v){form.company=v;}));
+    body.appendChild(r4);
+    body.appendChild(inpEl("Work Email",form.workEmail,function(v){form.workEmail=v;}));
+    body.appendChild(inpEl("About",form.about,function(v){form.about=v;},true,"",3));
 
-    var saveBtn=btn("💾 Save Progress",function(){
+    var saveBtn3=btn("💾 Save Progress",function(){
       var updated=Object.assign({},form,{stub:false});
-      var newPeople=STATE.people.map(function(p){return p.id===form.id?updated:p;});
-      var synced=syncLinks(newPeople);
-      STATE.people=synced;
-      mirrorSave(STATE.lineages,STATE.people);
-      // Save this person + any whose links changed
-      var toSave=[updated];
-      if(form.spouseId){var sp=synced.find(function(p){return p.id===form.spouseId;});if(sp&&!toSave.find(function(x){return x.id===sp.id;}))toSave.push(sp);}
-      if(form.fatherId){var fa=synced.find(function(p){return p.id===form.fatherId;});if(fa&&!toSave.find(function(x){return x.id===fa.id;}))toSave.push(fa);}
-      if(form.motherId){var mo=synced.find(function(p){return p.id===form.motherId;});if(mo&&!toSave.find(function(x){return x.id===mo.id;}))toSave.push(mo);}
-      (form.childrenIds||[]).forEach(function(cid){var cp=synced.find(function(p){return p.id===cid;});if(cp&&!toSave.find(function(x){return x.id===cp.id;}))toSave.push(cp);});
-      showToast("Saving…");
-      Promise.all(toSave.map(function(p){return API.savePerson(p);}))
-        .then(function(){ showToast("Saved"); })
-        .catch(function(e){ showToast("Save failed: "+e.message,true); });
-      nav("person",{personId:personId});
+      var np3=S.people.map(function(p){return p.id===form.id?updated:p;});
+      var synced2=syncLinks(np3);
+      S.people=synced2; mSave(S.lineages,S.people);
+      nav("person",{personId:personId}); // navigate first
+
+      var toSave2=[updated];
+      [form.spouseId,form.fatherId,form.motherId].forEach(function(lid){if(lid){var lp=synced2.find(function(p){return p.id===lid;});if(lp&&!toSave2.find(function(x){return x.id===lp.id;}))toSave2.push(lp);}});
+      (form.childrenIds||[]).forEach(function(cid){var cp4=synced2.find(function(p){return p.id===cid;});if(cp4&&!toSave2.find(function(x){return x.id===cp4.id;}))toSave2.push(cp4);});
+      Promise.all(toSave2.map(function(p){return API.savePerson(p);}))
+        .then(function(){toast("Saved");})
+        .catch(function(e){toast("Sheet save failed: "+e.message,true);});
     },"primary",false,false);
-    saveBtn.style.width="100%"; saveBtn.style.marginTop="8px";
-    body.appendChild(saveBtn);
+    saveBtn3.style.width="100%";saveBtn3.style.marginTop="8px";body.appendChild(saveBtn3);
   }
-
-  rebuild();
-  s.appendChild(body);
+  rebuild2();
   return s;
 }
 
-// ── Deceased ──────────────────────────────────────────────────────────────────
-function renderDeceased() {
-  var selected=new Set(STATE.people.filter(function(p){return p.deceased;}).map(function(p){return p.id;}));
-  var s=shell([topBar("Mark as Deceased",btn("← Back",function(){nav("home");},"ghost",true))]);
-  var body=div({padding:"16px 20px 40px"});
-  var sub=div({fontSize:"13px",color:C.textLight,marginBottom:"18px"});
-  sub.textContent="Select members who are no longer with us.";
-  body.appendChild(sub);
-
-  STATE.lineages.forEach(function(l){
-    var members=STATE.people.filter(function(p){return p.lineageId===l.id&&!p.stub;});
-    if (!members.length) return;
-    body.appendChild(secLbl(l.name+" Lineage"));
-    var grid=div({display:"grid",gap:"7px",marginBottom:"18px"});
-    members.forEach(function(p){
-      var isSelected=selected.has(p.id);
-      var card=div({display:"flex",alignItems:"center",gap:"12px",background:C.card,borderRadius:"10px",padding:"11px 14px",cursor:"pointer",boxShadow:C.shadow,border:"2px solid "+(isSelected?C.amber:"transparent")});
-      card.appendChild(avatarEl(p.name,34,isSelected,false));
-      var info=div({flex:"1"});
-      var nm=div({fontSize:"14px",fontWeight:"500",color:isSelected?C.textLight:C.text});nm.textContent=p.name;
-      var ct=div({fontSize:"12px",color:C.textLight});ct.textContent=p.city||"";
-      info.appendChild(nm); info.appendChild(ct);
-      card.appendChild(info);
-      var chk=div({width:"22px",height:"22px",borderRadius:"50%",border:"2px solid "+(isSelected?C.amber:C.border),background:isSelected?C.amber:"transparent",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:"13px",flexShrink:"0"});
-      chk.textContent=isSelected?"✓":"";
-      card.appendChild(chk);
+// DECEASED
+function renderDeceased(){
+  var selected=new Set(S.people.filter(function(p){return p.deceased;}).map(function(p){return p.id;}));
+  var s=shell(); s.appendChild(topBar("Mark as Deceased",btn("← Back",function(){nav("home");},"ghost",true)));
+  var body=div({padding:"16px 20px 40px"}); s.appendChild(body);
+  var sub=div({fontSize:"13px",color:C.textL,marginBottom:"18px"});sub.textContent="Select members who are no longer with us.";body.appendChild(sub);
+  S.lineages.forEach(function(l){
+    var mem2=S.people.filter(function(p){return p.lineageId===l.id&&!p.stub;});
+    if(!mem2.length)return;
+    body.appendChild(secLabel(l.name+" Lineage"));
+    var grid2=div({display:"grid",gap:"7px",marginBottom:"18px"});
+    mem2.forEach(function(p){
+      var isSel=selected.has(p.id);
+      var card=div({display:"flex",alignItems:"center",gap:"12px",background:C.card,borderRadius:"10px",padding:"11px 14px",cursor:"pointer",boxShadow:C.sh,border:"2px solid "+(isSel?C.amber:"transparent")});
+      card.appendChild(avatar(p.name,34,isSel,false));
+      var info2=div({flex:"1"});
+      var nm3=div({fontSize:"14px",fontWeight:"500",color:isSel?C.textL:C.text});nm3.textContent=p.name;
+      var ct2=div({fontSize:"12px",color:C.textL});ct2.textContent=p.city||"";
+      info2.appendChild(nm3);info2.appendChild(ct2);card.appendChild(info2);
+      var chk=div({width:"22px",height:"22px",borderRadius:"50%",border:"2px solid "+(isSel?C.amber:C.border),background:isSel?C.amber:"transparent",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:"13px",flexShrink:"0"});
+      chk.textContent=isSel?"✓":"";card.appendChild(chk);
       card.addEventListener("click",function(){
-        if(selected.has(p.id)) selected.delete(p.id); else selected.add(p.id);
-        render(); // re-render to reflect toggle
+        if(selected.has(p.id))selected.delete(p.id);else selected.add(p.id);
+        render();
       });
-      grid.appendChild(card);
+      grid2.appendChild(card);
     });
-    body.appendChild(grid);
+    body.appendChild(grid2);
   });
-
-  var sb=btn("Save Deceased Status",function(){
-    var newPeople=STATE.people.map(function(p){return Object.assign({},p,{deceased:selected.has(p.id)});});
-    STATE.people=newPeople;
-    mirrorSave(STATE.lineages,STATE.people);
-    showToast("Saving…");
-    Promise.all(newPeople.filter(function(p){return !p.stub;}).map(function(p){return API.savePerson(p);}))
-      .then(function(){ showToast("Deceased status saved"); })
-      .catch(function(e){ showToast("Save failed: "+e.message,true); });
+  var sb4=btn("Save Deceased Status",function(){
+    var np4=S.people.map(function(p){return Object.assign({},p,{deceased:selected.has(p.id)});});
+    S.people=np4; mSave(S.lineages,S.people);
     nav("home");
+    Promise.all(np4.filter(function(p){return !p.stub;}).map(function(p){return API.savePerson(p);}))
+      .then(function(){toast("Deceased status saved");})
+      .catch(function(e){toast("Sheet save failed: "+e.message,true);});
   },"primary",false,false);
-  sb.style.width="100%"; sb.style.marginTop="8px";
-  body.appendChild(sb);
-  s.appendChild(body);
+  sb4.style.width="100%";sb4.style.marginTop="8px";body.appendChild(sb4);
   return s;
 }
 
-// ── Search ────────────────────────────────────────────────────────────────────
-function renderSearch() {
-  var s=shell([topBar("Search",btn("← Back",function(){nav("home");},"ghost",true))]);
-  var body=div({padding:"16px 20px"});
-  var input=el("input",{style:{width:"100%",padding:"12px 16px",borderRadius:"12px",border:"1.5px solid "+C.border,fontFamily:"inherit",fontSize:"15px",color:C.text,background:"#fff",outline:"none",boxSizing:"border-box",boxShadow:C.shadow}});
-  input.placeholder="Name, lineage, company…";
-  body.appendChild(input);
-  var results=div({marginTop:"14px",display:"grid",gap:"8px"});
-  body.appendChild(results);
-  input.addEventListener("input",function(){
-    var q=input.value;
-    results.innerHTML="";
-    if (q.length<2) return;
-    var found=STATE.people.filter(function(p){
+// SEARCH
+function renderSearch(){
+  var s=shell(); s.appendChild(topBar("Search",btn("← Back",function(){nav("home");},"ghost",true)));
+  var body=div({padding:"16px 20px"}); s.appendChild(body);
+  var i2=mk("input"); css(i2,{width:"100%",padding:"12px 16px",borderRadius:"12px",border:"1.5px solid "+C.border,fontFamily:"inherit",fontSize:"15px",color:C.text,background:"#fff",outline:"none",boxSizing:"border-box",boxShadow:C.sh});
+  i2.placeholder="Name, lineage, company…"; body.appendChild(i2);
+  var results2=div({marginTop:"14px",display:"grid",gap:"8px"}); body.appendChild(results2);
+  i2.addEventListener("input",function(){
+    var q=i2.value; results2.innerHTML="";
+    if(q.length<2)return;
+    var found=S.people.filter(function(p){
       return (p.name&&p.name.toLowerCase().indexOf(q.toLowerCase())>=0)||
              (p.company&&p.company.toLowerCase().indexOf(q.toLowerCase())>=0)||
-             (function(){ var l=STATE.lineages.find(function(l){return l.id===p.lineageId;}); return l&&l.name.toLowerCase().indexOf(q.toLowerCase())>=0; })();
+             (function(){var l=S.lineages.find(function(l2){return l2.id===p.lineageId;});return l&&l.name.toLowerCase().indexOf(q.toLowerCase())>=0;})();
     });
-    if (!found.length) {
-      var nm=div({textAlign:"center",color:C.textLight,marginTop:"40px",fontSize:"14px"});
-      nm.textContent='No results for "'+q+'"';
-      results.appendChild(nm); return;
-    }
+    if(!found.length){var nm4=div({textAlign:"center",color:C.textL,marginTop:"40px",fontSize:"14px"});nm4.textContent='No results for "'+q+'"';results2.appendChild(nm4);return;}
     found.forEach(function(p){
-      var lineage=STATE.lineages.find(function(l){return l.id===p.lineageId;});
-      var card=div({background:p.stub?C.stubBg:C.card,borderRadius:"12px",padding:"11px 14px",boxShadow:C.shadow,cursor:"pointer",display:"flex",alignItems:"center",gap:"12px"});
-      card.appendChild(avatarEl(p.name,36,p.deceased,p.stub));
-      var info=div({flex:"1"});
-      var nm2=div({fontSize:"14px",fontWeight:"600",color:C.text});nm2.textContent=p.name+(p.deceased?" †":"");
-      var sub2=div({fontSize:"12px",color:C.textLight});sub2.textContent=p.stub?"Stub":[(lineage&&lineage.name)||"",p.city,p.company].filter(Boolean).join(" · ");
-      info.appendChild(nm2); info.appendChild(sub2);
-      card.appendChild(info);
-      var arr=div({color:C.textLight});arr.textContent=p.stub?"✏️":"›";
-      card.appendChild(arr);
+      var lin2=S.lineages.find(function(l){return l.id===p.lineageId;});
+      var card=div({background:p.stub?C.stBg:C.card,borderRadius:"12px",padding:"11px 14px",boxShadow:C.sh,cursor:"pointer",display:"flex",alignItems:"center",gap:"12px"});
+      card.appendChild(avatar(p.name,36,p.deceased,p.stub));
+      var info3=div({flex:"1"});
+      var nm5=div({fontSize:"14px",fontWeight:"600",color:C.text});nm5.textContent=p.name+(p.deceased?" †":"");
+      var sub2=div({fontSize:"12px",color:C.textL});sub2.textContent=p.stub?"Stub":[(lin2&&lin2.name)||"",p.city,p.company].filter(Boolean).join(" · ");
+      info3.appendChild(nm5);info3.appendChild(sub2);card.appendChild(info3);
+      var arr2=div({color:C.textL});arr2.textContent=p.stub?"✏️":"›";card.appendChild(arr2);
       card.addEventListener("click",function(){nav(p.stub?"editPerson":"person",{personId:p.id});});
-      results.appendChild(card);
+      results2.appendChild(card);
     });
   });
-  setTimeout(function(){input.focus();},100);
-  s.appendChild(body);
+  setTimeout(function(){i2.focus();},80);
   return s;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// BOOT
-// ═══════════════════════════════════════════════════════════════════════════════
-render();
-loadFromServer();
+// ─────────────────────────────────────────────────────────────────────────────
+// STARTUP
+// ─────────────────────────────────────────────────────────────────────────────
+(function(){
+  // Show cached data instantly
+  var cached=mLoad();
+  if(cached.lineages.length||cached.people.length){
+    S.lineages=cached.lineages; S.people=cached.people; S.screen="home";
+  }
+  render();
+
+  // Fetch live data
+  API.getAll()
+    .then(function(data){
+      S.lineages=data.lineages||[]; S.people=data.people||[];
+      S.screen="home"; S.loadError=null;
+      mSave(S.lineages,S.people); render();
+    })
+    .catch(function(e){
+      S.loadError="Could not reach server — showing cached data. ("+e.message+")";
+      if(S.screen==="loading")S.screen="home";
+      render();
+    });
+})();
 </script>
 </body>
 </html>
